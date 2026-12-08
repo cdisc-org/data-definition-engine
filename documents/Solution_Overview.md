@@ -217,7 +217,7 @@ the patch file, rather than changes to apply automatically.
 
 ### Rendering
 Define-XML is rendered as HTML with the Define-XML v2.1 stylesheet (`src/generators/define/define2-1.xsl`). ODM CRFs 
-are rendered as a blank CRF or an aCRF with the XSLT 2.0 stylesheets in `stylesheets/`, which are based on the 
+are rendered as a blank CRF or an aCRF with the XSLT 2.0 stylesheets in `src/generators/crf/stylesheets/`, which are based on the 
 Phase 1 CRF proofs of concept.
 
 ### Schemas and Profiles

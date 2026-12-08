@@ -60,7 +60,7 @@ python crf_generator.py -t ../../../output/NCT01797120-dds-crf.json \
 python crf_generator.py -t ../../../output/NCT01797120-dds-crf.json \
     -o ../../../output/crf-1.3.2.xml --odm-version 1.3.2 --validate
 
-cd src/generators/crf && pytest        # 80 tests
+cd src/generators/crf && pytest        # 85 tests (5 need saxonche)
 
 # Independent schema check against the vendored XSDs
 xmllint --noout --schema schemas/odm/2.0/ODM.xsd        output/crf-2.0.xml

@@ -108,7 +108,7 @@ See [`documents/Solution_Overview.md`](documents/Solution_Overview.md) for the f
 |---|---|---|---|
 | SDTM Define-XML v2.1 | `.xml`, `.html` | Define loader → Define generator | ✅ Implemented |
 | ODM CRF v1.3.2 and v2.0 (blank CRF and aCRF in one file) | `.xml` | Define loader → CRF loader → CRF generator | ✅ Implemented, from draft CRF Specializations |
-| CRF / aCRF HTML rendering | `.html` | `crf_generator.py --html` with [`stylesheets/`](stylesheets) | ✅ Implemented, based on Phase 1 stylesheets |
+| CRF / aCRF HTML rendering | `.html` | `crf_generator.py --html` with [`src/generators/crf/stylesheets/`](src/generators/crf/stylesheets) | ✅ Implemented, based on Phase 1 stylesheets |
 | ADaM Define-XML | `.xml` | — | 🔜 Planned |
 | Trial Design datasets (TA, TD, TE, TI, TM, TS, TV) | Dataset-JSON | — | 🔜 Planned |
 | Dataset-JSON shells | `.json` | — | 🔜 Planned |
@@ -217,7 +217,7 @@ cd ../../..
 xsltproc src/generators/define/define2-1.xsl output/define.xml > output/define.html
 ```
 
-To render the CRFs, install `saxonche` and add `--html ../../../output --stylesheet ../../../stylesheets/odm_2-0_transform.xsl` to the 2.0 command in step 4 (or `odm_1-3-2_transform.xsl` for 1.3.2). It writes `crf-2.0_crf.html` (blank) and `crf-2.0_acrf.html` (annotated).
+To render the CRFs, install `saxonche` and add `--html ../../../output` to either command in step 4. It uses the CRF generator's bundled stylesheet for that ODM version ([`src/generators/crf/stylesheets/`](src/generators/crf/stylesheets)); `--stylesheet` names another. The 2.0 command then writes `crf-2.0_crf.html` (blank) and `crf-2.0_acrf.html` (annotated).
 
 **What to expect.** Both ODM files pass odmlib and XSD validation, though some form text is still `__PLACEHOLDER__` and every visit collects no forms (see the CRF loader below). The Define-XML is a **draft**: values the loader cannot derive from USDM, such as variable `Length` and `Origin`, are written as `__PLACEHOLDER__`, so it will not pass schema validation yet. To finish it, fill in `output/define-patch.yaml` and re-run step 1 with `--apply_patch ../../output/define-patch.yaml` added, then step 3 with `-v`. The pipeline fills most of these values for you: the pagerefs loader writes CRF-evidenced origins, the defaults loader fills well-known lengths and origins, and the `define-patch.yaml` beside `pipeline.yaml` is left listing only what neither could supply.
 
@@ -280,7 +280,7 @@ Combined DDS → ODM CRF, version 1.3.2 or 2.0 from the same input. Requires **o
 | `-o`, `--odm` | Output ODM XML path (default `crf.xml`) |
 | `--odm-version` | `1.3.2` or `2.0` (required) |
 | `-v`, `--validate` | Validate with odmlib and against the ODM XSD |
-| `--html` / `--stylesheet` | Also render the blank CRF and aCRF as HTML (needs `saxonche`) |
+| `--html` / `--stylesheet` | Also render the blank CRF and aCRF as HTML (needs `saxonche`), with the bundled stylesheet unless `--stylesheet` names another |
 | `--forms` | Emit only these Form OIDs (comma-separated) |
 
 ### Defaults loader — `src/loaders/defaults`
@@ -329,7 +329,6 @@ data-definition-engine/
 │   ├── methods/                   # JSON Schema of the method library (DDE-owned)
 │   ├── define/                    # Define-XML 2.0 and 2.1 XSDs
 │   └── odm/                       # ODM 1.3.2 and 2.0 XSDs
-├── stylesheets/                   # ODM 1.3.2 and 2.0 CRF stylesheets (XSLT 2.0)
 ├── output/                        # Generated files (git-ignored)
 └── src/
     ├── define-xml/                # Define loader: USDM -> Define DDS
@@ -342,7 +341,7 @@ data-definition-engine/
     ├── pipeline/                  # The driver: stages A-H for one study
     ├── generators/
     │   ├── define/                # Define generator: DDS -> Define-XML v2.1 (+ define2-1.xsl)
-    │   └── crf/                   # CRF generator: DDS -> ODM 1.3.2 / 2.0 (targets/ holds version differences)
+    │   └── crf/                   # CRF generator: DDS -> ODM 1.3.2 / 2.0 (+ stylesheets/ for HTML; targets/ holds version differences)
     └── dta2sdtm/                  # Draft LinkML model for lab Data Transfer Agreements -> SDTM
 ```
 
