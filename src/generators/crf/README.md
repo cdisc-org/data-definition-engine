@@ -109,14 +109,16 @@ root.
 
 ## Known gaps
 
-- **Stylesheets are not adapted yet.** The Phase 1 POC stylesheets are now in the repository's
-  top-level [`stylesheets/`](../../../stylesheets) directory (`odm_1-3-2_transform.xsl`,
-  `odm_2-0_transform.xsl`), but `render.py` still looks for `stylesheets/odm_*_crf.xsl` in this
-  package, so `--html` needs them passed explicitly, e.g.
-  `--html ../../../output --stylesheet ../../../stylesheets/odm_2-0_transform.xsl`, plus
-  `pip install saxonche`. They have not been adapted to this generator's Alias contexts, so
-  form-level SDTM annotations and section completion instructions are not rendered. The ODM
-  output is the deliverable; the HTML is a view of it.
+- **Stylesheets are only partly adapted (milestone M6).** `--html` uses the stylesheets bundled
+  in [`stylesheets/`](stylesheets) (`pip install saxonche` first); `--stylesheet` overrides them.
+  `odm_2-0_crf.xsl` reads this generator's Alias contexts and renders items at every group level
+  (Form, Section, Concept or any other Type) in `OrderNumber` order, so it also renders ODM 2.0
+  CRFs that are not built from Biomedical Concepts; the Phase 1 POC version rendered items only
+  under a Concept. `odm_1-3-2_crf.xsl` is still the POC stylesheet and reads the retired Phase 1
+  contexts, not this generator's. Neither has the visit matrix or table of contents that
+  `CRF_GEN_PLAN.md` §6 plans. The unmodified POC stylesheets are in the `stylesheet/` folder of
+  [cdisc360i-pocs](https://github.com/lexjansen/cdisc360i-pocs). The ODM output is the
+  deliverable; the HTML is a view of it.
 - **`CrfObject` duplicates ~40 lines of `define_object.DefineObject`.** Extracting a
   shared base would mean converting the Define generator away from flat top-level imports
   (`import items`), which is out of scope. Unlike that package, this one is a real Python
@@ -128,9 +130,12 @@ root.
 cd src/generators/crf && pytest
 ```
 
-77 tests over `tests/fixtures/dds-360i-crf.json`, a trimmed real combined DDS (two forms,
+85 tests, mostly over `tests/fixtures/dds-360i-crf.json`, a trimmed real combined DDS (two forms,
 three visits, one Define-side tabulation dataset). They assert the structure and native
 elements of both versions, the 1.3.2 flattening and measurement units, XSD validity of
 both outputs, namespace isolation when both are built in one process, and — in
 `test_coexistence.py` — that the Define generator reading the same file emits identical
-dataset content and no CRF OIDs.
+dataset content and no CRF OIDs. `test_stylesheet_odm20.py` renders the generator's ODM 2.0
+output and `tests/fixtures/odm20-items-on-sections.xml` (items directly on a Form, a Section
+and a Dataset group) through the bundled 2.0 stylesheet and checks that every item renders,
+in order; it is skipped without saxonche.

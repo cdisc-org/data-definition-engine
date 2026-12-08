@@ -3,9 +3,9 @@
 The ODM file always carries the SDTM annotations, so the blank CRF and the aCRF are the
 same document transformed twice with a different ``displayAnnotations`` value.
 
-The stylesheets themselves are milestone M6 and are not in this repo yet; until they
-land, ``--html`` needs ``--stylesheet`` pointing at one. The transform runs under
-saxonche (XSLT 2.0), matching the Phase 1 POCs.
+The bundled stylesheets in ``stylesheets/`` are the default; ``--stylesheet`` overrides
+them. Adapting them fully is milestone M6 (see the README's known gaps). The transform
+runs under saxonche (XSLT 2.0), matching the Phase 1 POCs.
 """
 from __future__ import annotations
 
