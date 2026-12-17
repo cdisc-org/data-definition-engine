@@ -18,6 +18,7 @@ Seven programs live in `src/` — five loaders and two generators — plus the d
 - `src/pipeline/` — **the driver**. `python -m pipeline --study data/protocols/<study>/pipeline.yaml` runs stages A (Define loader) → B (CRF loader) → C (CRF generator) → D (crfutils crfvalidate/crfpdf) → E (pagerefs loader) → F (defaults loader) → G (methods loader) → H (Define generator + defineutils), each as a subprocess in its own folder, and ends with the open review items (`--strict` fails while any is open).
 - `src/generators/define/` — **Define generator**. `define_generator.py` reads a DDS JSON file and emits Define-XML v2.1 using `odmlib`.
 - `src/generators/crf/` — **CRF generator**. `crf_generator.py` reads a DDS JSON file and emits ODM v1.3.2 or v2.0 CRFs. SDTM mapping annotations are always embedded, so one file is both the blank CRF and the aCRF; which you see is a rendering choice, not a different document. Requires **odmlib >= 0.2.1**.
+- `src/dataset-json/` — **Dataset-JSON shell generator** (prototype). `create_shells_dataset_json.py` reads a *Define-XML* file (not the DDS) and writes one Dataset-JSON v1.1 shell per dataset via XSLT 2.0 (SaxonC HE). Output defaults to `output/dataset-json/` at the repo root; tests in `src/dataset-json/tests` need `saxonche`.
 
 Each has an **independent `requirements.txt`** and is run from its own directory.
 

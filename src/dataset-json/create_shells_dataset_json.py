@@ -25,6 +25,13 @@ from pathlib import Path
 from jsonschema import validate, ValidationError
 from saxonche import PySaxonProcessor
 
+# src/dataset-json/ -> repository root
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
+
+# Generated files go to the git-ignored output/ folder at the repository root
+DEFAULT_OUTPUT_DIR = str(REPO_ROOT / "output" / "dataset-json")
+
 
 class DatasetJSONGenerator:
     """
@@ -41,10 +48,10 @@ class DatasetJSONGenerator:
         schema (dict): Loaded Dataset-JSON schema
     """
     
-    # Constants for schema and XSLT files
-    SCHEMA_FILE = "dataset.schema.json"
-    XSL_EXTRACT_FILE = "extract-list-ds.xsl"
-    XSL_TRANSFORM_FILE = "transform-to-ds-json.xsl"
+    # Schema and XSLT files live beside this script, so it runs from any directory
+    SCHEMA_FILE = str(SCRIPT_DIR / "dataset.schema.json")
+    XSL_EXTRACT_FILE = str(SCRIPT_DIR / "extract-list-ds.xsl")
+    XSL_TRANSFORM_FILE = str(SCRIPT_DIR / "transform-to-ds-json.xsl")
     
     def __init__(self, define_file, output_dir=None, debug=False):
         """
@@ -53,13 +60,14 @@ class DatasetJSONGenerator:
         Args:
             define_file (str): Path to Define-XML file
             output_dir (str, optional): Output directory for Dataset-JSON files
+                (default: output/dataset-json/ at the repository root)
             debug (bool): Enable debug mode (default: False)
             
         Raises:
             FileNotFoundError: If required input files are not found
         """
         self.define_file = define_file
-        self.output_dir = output_dir or os.path.dirname(define_file) or "."
+        self.output_dir = output_dir or DEFAULT_OUTPUT_DIR
         self.debug = debug
         
         # Validate input files exist
@@ -601,7 +609,7 @@ def main():
 
     parser = argparse.ArgumentParser(
         description="Generate Dataset-JSON files from CDISC Define-XML.",
-        epilog="Example: python create-shells-ds-json.py --define_file define-2-1-ADaM.xml --output_dir output/"
+        epilog="Example: python create_shells_dataset_json.py --define_file define-2-1-ADaM.xml"
     )
     
     parser.add_argument(
@@ -611,7 +619,7 @@ def main():
     )
     parser.add_argument(
         "--output_dir",
-        help="Output directory for Dataset-JSON files (default: same as define_file)"
+        help="Output directory for Dataset-JSON files (default: output/dataset-json/ at the repository root)"
     )
     parser.add_argument(
         "--debug",
@@ -647,7 +655,10 @@ def main():
         
         success = generator.process()
 
-        print(f"\n✅ Dataset-JSON files created successfully in: {generator.output_dir}")
+        if success:
+            print(f"\n✅ Dataset-JSON files created successfully in: {generator.output_dir}")
+        else:
+            print(f"\n⚠ Dataset-JSON generation finished with errors; files written to: {generator.output_dir}")
 
         # Validate if requested
         if args.validate:

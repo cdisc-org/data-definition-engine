@@ -4,6 +4,8 @@ Generates **CDISC Dataset-JSON v1.1** shell files from a CDISC Define-XML file.
 
 For each dataset defined in the Define-XML, the tool produces a Dataset-JSON file containing the dataset metadata (columns, data types, labels) with an empty `rows` array — ready to be populated with actual study data.
 
+It is a prototype: it reads a Define-XML file (for example one written by the Define generator, `src/generators/define/`), not the DDS.
+
 ## Files
 
 | File | Description |
@@ -12,6 +14,7 @@ For each dataset defined in the Define-XML, the tool produces a Dataset-JSON fil
 | `extract-list-ds.xsl` | XSLT stylesheet — extracts dataset names from Define-XML |
 | `transform-to-ds-json.xsl` | XSLT stylesheet — transforms a single dataset to Dataset-JSON |
 | `dataset.schema.json` | CDISC Dataset-JSON v1.1 JSON schema (used for validation) |
+| `tests/` | pytest suite, run against `src/generators/define/tests/fixtures/define-360i.xml` |
 
 ## Prerequisites
 
@@ -28,13 +31,16 @@ pip install -r requirements.txt
 
 ## Usage
 
-Run the script from the `src/dataset-json/` directory so that the XSL and schema files are found relative to the working directory.
+The XSL and schema files are found beside the script, so it can be run from any directory.
 
 ### Minimal
 
 ```bash
-python create_shells_dataset_json.py --define_file path/to/define.xml
+cd src/dataset-json
+python create_shells_dataset_json.py --define_file ../generators/define/tests/fixtures/define-360i.xml
 ```
+
+The shells are written to `output/dataset-json/` at the repository root, which is git-ignored.
 
 ### Full
 
@@ -52,7 +58,7 @@ python create_shells_dataset_json.py \
 | Argument | Required | Default | Description |
 |---|---|---|---|
 | `--define_file` | Yes | — | Path to the input Define-XML file |
-| `--output_dir` | No | Same directory as `define_file` | Directory where Dataset-JSON files are written |
+| `--output_dir` | No | `output/dataset-json/` at the repository root | Directory where Dataset-JSON files are written |
 | `--validate` | No | `dataset.schema.json` (when flag is set) | Validate generated files against this JSON schema |
 | `--validation_report` | Required when `--validate` is used | — | Path for the Excel validation report |
 | `--debug` | No | Off | Enable verbose output |
@@ -76,5 +82,10 @@ Results are written to an Excel workbook (`--validation_report`) with two sheets
 
 ## Notes
 
-- The script must be run from `src/dataset-json/` (or the XSL/schema paths must be on the working directory), as the XSLT and schema files are resolved relative to the current directory.
-- Placeholder values (e.g. `__PLACEHOLDER__`) in the Define-XML are handled gracefully: numeric fields such as `length` and `keySequence` that contain non-numeric values are output as `null`.
+- Placeholder values (e.g. `__PLACEHOLDER__`) in the Define-XML are handled gracefully: optional numeric fields such as `length` and `keySequence` that hold non-numeric values are left out of the column, since Dataset-JSON v1.1 requires an integer when they are present.
+
+## Tests
+
+```bash
+cd src/dataset-json && pytest
+```

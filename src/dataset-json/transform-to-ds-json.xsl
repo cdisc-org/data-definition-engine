@@ -80,15 +80,10 @@
 		<xsl:if test="$targetDataType != ''">
 			<xsl:text>, &quot;targetDataType&quot;: &quot;</xsl:text> <xsl:value-of select="$targetDataType"/> <xsl:text>&quot;</xsl:text>
 		</xsl:if>
-		<xsl:if test="$Length">
-			<xsl:choose>
-				<xsl:when test="matches($Length, '^\d+$')">
-					<xsl:text>, &quot;length&quot;: </xsl:text> <xsl:value-of select="$Length"/>
-				</xsl:when>
-				<xsl:otherwise>
-					<xsl:text>, &quot;length&quot;: null</xsl:text>
-				</xsl:otherwise>
-			</xsl:choose>
+		<!-- length is optional in Dataset-JSON v1.1 but must be an integer when present,
+		     so a non-numeric Length (e.g. __PLACEHOLDER__) is left out rather than written as null -->
+		<xsl:if test="$Length and matches($Length, '^[1-9]\d*$')">
+			<xsl:text>, &quot;length&quot;: </xsl:text> <xsl:value-of select="$Length"/>
 		</xsl:if>
 		<xsl:if test="$DisplayFormat">
 			<xsl:text>, &quot;displayFormat&quot;: &quot;</xsl:text> <xsl:value-of select="$DisplayFormat"/> <xsl:text>&quot;</xsl:text>

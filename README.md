@@ -111,7 +111,7 @@ See [`documents/Solution_Overview.md`](documents/Solution_Overview.md) for the f
 | CRF / aCRF HTML rendering | `.html` | `crf_generator.py --html` with [`src/generators/crf/stylesheets/`](src/generators/crf/stylesheets) | ✅ Implemented, based on Phase 1 stylesheets |
 | ADaM Define-XML | `.xml` | — | 🔜 Planned |
 | Trial Design datasets (TA, TD, TE, TI, TM, TS, TV) | Dataset-JSON | — | 🔜 Planned |
-| Dataset-JSON shells | `.json` | — | 🔜 Planned |
+| Dataset-JSON v1.1 shells | `.json` | [`src/dataset-json/`](src/dataset-json/README.md), from a Define-XML file | 🧪 Prototype (XSLT, reads Define-XML rather than the DDS) |
 | Lab Data Transfer Agreement → SDTM model | LinkML | [`src/dta2sdtm/`](src/dta2sdtm/README.md) | 📝 Draft model, no code |
 
 Incremental loading with metadata provenance tracking, and quality and conformance checks on the DDS, are also planned.
@@ -310,6 +310,17 @@ DDS → DDS with a method on every Derived item (pipeline stage G). Each Define 
 
 Runs stages A-H for one study from its `pipeline.yaml`: the Define loader, CRF loader, CRF generator, crfutils `crfvalidate`/`crfpdf`, the pagerefs loader (`src/loaders/pagerefs`), the defaults loader, the methods loader and the Define generator. `--from`/`--to` re-run part of it (`--from G` after answering method placeholders), `--strict` fails while a review item is open, and `--dry-run` prints the commands. [Full reference](src/pipeline/README.md).
 
+### Dataset-JSON shell generator — `src/dataset-json/create_shells_dataset_json.py`
+
+Define-XML → one Dataset-JSON v1.1 shell per dataset (columns and metadata, empty `rows`), using XSLT 2.0 through SaxonC HE. It reads the Define-XML file, not the DDS. Runs from any directory. [Full reference](src/dataset-json/README.md).
+
+| Option | Purpose |
+|---|---|
+| `--define_file` | Input Define-XML file (required) |
+| `--output_dir` | Where the shells are written (default `output/dataset-json/` at the repository root) |
+| `--validate` + `--validation_report` | Re-validate every shell against `dataset.schema.json` and write an Excel report; the two are used together |
+| `--debug` | Verbose output |
+
 ---
 
 ## Project Structure
@@ -329,7 +340,7 @@ data-definition-engine/
 │   ├── methods/                   # JSON Schema of the method library (DDE-owned)
 │   ├── define/                    # Define-XML 2.0 and 2.1 XSDs
 │   └── odm/                       # ODM 1.3.2 and 2.0 XSDs
-├── output/                        # Generated files (git-ignored)
+├── output/                        # Generated files (git-ignored), e.g. output/dataset-json/
 └── src/
     ├── define-xml/                # Define loader: USDM -> Define DDS
     ├── loaders/
@@ -342,6 +353,7 @@ data-definition-engine/
     ├── generators/
     │   ├── define/                # Define generator: DDS -> Define-XML v2.1 (+ define2-1.xsl)
     │   └── crf/                   # CRF generator: DDS -> ODM 1.3.2 / 2.0 (+ stylesheets/ for HTML; targets/ holds version differences)
+    ├── dataset-json/              # Dataset-JSON shell generator: Define-XML -> Dataset-JSON v1.1 shells (prototype)
     └── dta2sdtm/                  # Draft LinkML model for lab Data Transfer Agreements -> SDTM
 ```
 
@@ -360,6 +372,7 @@ cd src/loaders/methods    && pytest
 cd src/pipeline           && pytest
 cd src/generators/define  && pytest
 cd src/generators/crf     && pytest
+cd src/dataset-json       && pytest   # needs saxonche
 ```
 
 ---
