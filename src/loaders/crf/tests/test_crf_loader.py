@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from loaders.common import dds_io
-from loaders.common.profiles import (profile_extension_slots, strip_extensions,
+from loaders.common.profiles import (crf_view, profile_extension_slots, strip_extensions,
                                      validate_against_profile)
 from loaders.crf.crf_loader import DEFAULT_CRF_SCHEMA, CrfLoader
 
@@ -103,7 +103,8 @@ class TestIncludeUncovered:
     def test_placeholder_output_still_validates(self, loader):
         loader.include_uncovered = True
         loader.process()
-        assert validate_against_profile(loader.dds, DEFAULT_CRF_SCHEMA) == []
+        _drop_inline_concepts(loader.dds)
+        assert validate_against_profile(crf_view(loader.dds), DEFAULT_CRF_SCHEMA) == []
 
 
 class TestAssembly:
@@ -124,12 +125,14 @@ class TestAssembly:
     def test_study_events_and_acrf_leaf_are_added(self, loader):
         loader.process()
         assert len(loader.dds["studyEvents"]) == 3
-        assert loader.dds["annotatedCRFs"][0]["leafID"] == "LF.acrf"
+        # one reference, with an OID (the Define-XML profile's shape)
+        assert loader.dds["annotatedCRFs"] == {"OID": "DOC.ACRF", "leafID": "LF.acrf",
+                                               "title": "Annotated CRF", "href": "acrf.pdf"}
 
     def test_both_profile_claims_are_recorded(self, loader):
         loader.process()
-        assert "https://cdisc.org/dds/profiles/crf/1.0" in loader.dds["profile"]
-        assert "https://cdisc.org/dds/profiles/define-xml/1.0" in loader.dds["profile"]
+        assert loader.dds["profile"] == ["https://cdisc.org/dds/profiles/define-xml/sdtm/1.0",
+                                         "https://cdisc.org/dds/profiles/crf/1.0"]
 
     def test_output_round_trips(self, loader, tmp_path):
         loader.process()
@@ -142,14 +145,37 @@ class TestAssembly:
 class TestValidation:
     def test_combined_dds_validates_against_the_crf_profile(self, loader):
         loader.process()
-        errors = validate_against_profile(loader.dds, DEFAULT_CRF_SCHEMA)
+        _drop_inline_concepts(loader.dds)
+        errors = validate_against_profile(crf_view(loader.dds), DEFAULT_CRF_SCHEMA)
         assert errors == [], errors[:5]
+
+    def test_validate_checks_the_crf_view(self, loader):
+        loader.process()
+        _drop_inline_concepts(loader.dds)
+        assert loader.validate(str(DEFAULT_CRF_SCHEMA)) is True
+
+    def test_every_concept_group_names_its_concept(self, loader):
+        loader.process()
+        assert all(c.get("implementsConcept", "").startswith("CONC.BiomedicalConcept_")
+                   for c in _concept_objects(loader.dds))
+
+    def test_provenance_is_recorded(self, loader):
+        loader.process()
+        dds = loader.dds
+        assert {"IN.USDM", "IN.LIB.CRF", "IN.LIB.CDASHIG", "IN.CT.CDASH"} <= \
+            {i["OID"] for i in dds["inputs"]}
+        usdm = next(i for i in dds["inputs"] if i["OID"] == "IN.USDM")
+        assert usdm["checksum"].startswith("sha256:") and usdm["version"]
+        activity = next(a for a in dds["generation"] if a["OID"] == "GEN.DDE.CRF")
+        assert activity["toolVersion"] == "unreleased" and "IN.LIB.CRF" in activity["used"]
+        form = next(g for g in dds["itemGroups"] if g.get("type") == "Form")
+        assert form["generatedBy"] == ["GEN.DDE.CRF"]
 
     def test_missing_required_field_is_caught(self, loader):
         loader.process()
         form = next(g for g in loader.dds["itemGroups"] if g.get("type") == "Form")
         del form["repeating"]
-        assert validate_against_profile(loader.dds, DEFAULT_CRF_SCHEMA)
+        assert validate_against_profile(crf_view(loader.dds), DEFAULT_CRF_SCHEMA)
 
     def test_stripping_crf_extensions_leaves_a_clean_instance(self, loader):
         loader.process()
@@ -158,9 +184,16 @@ class TestValidation:
         stripped = strip_extensions(loader.dds, slots)
         text = json.dumps(stripped)
         assert "crfSdtmTarget" not in text
-        assert "crfSpecializationRef" not in text
+        assert "crfEncounterRef" not in text
         # non-extension CRF content survives the strip
         assert "IG.FORM.VITAL-SIGNS" in text
+
+
+def _drop_inline_concepts(dds):
+    """The fixture inlines its ReifiedConcept (the loader reads conceptProperty OIDs from it),
+    but the DDS model's root ``concepts`` holds references (it is not inlined), so neither
+    profile's schema accepts an inline concept. The Define loader writes none."""
+    dds.pop("concepts", None)
 
 
 def _concept_objects(dds):

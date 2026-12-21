@@ -1,7 +1,7 @@
 # loaders/methods: SDTM methods for the Derived items
 
 An enrichment loader (DDS in, DDS out): pipeline stage G, after the defaults loader (F) and before
-the Define generator (H). Every Define item with a Derived origin gets a `method`. It comes from a
+the linker (L) and the Define generator (H). Every Define item with a Derived origin gets a `method`. It comes from a
 **library of standard SDTM derivations** (`MT.SEQ`, `MT.DAYCALC`, `MT.STRESN` and so on), or, for a
 study-specific derivation, from a placeholder for a person to write. Define-XML 2.1 rule 73 requires
 a method on every Derived item. Once each one names a method in the DDS, the Define generator writes
@@ -37,7 +37,8 @@ A library that fails its checks, or a result that fails conformance, stops the l
 and nothing is written.
 
 The pipeline (`src/pipeline`) runs it as stage G:
-- its input is `dds-defaults.json` and its output `dds-methods.json`, which stage H reads;
+- its input is `dds-defaults.json` and its output `dds-methods.json`, which the linker (stage L)
+  reads before stage H;
 - the libraries come from `methods:` in the study's `pipeline.yaml` (default: the shared seed);
 - it rewrites the study's `define-patch.yaml`; stages A and F only read the patch, so the file has
   one writer;
@@ -173,6 +174,17 @@ rebuild them, and the full results are in [`tests/fixtures/README.md`](tests/fix
   - 14 become placeholders (--BLFL, EXTRT, EXDOSE, EXDOSU, RDOMAIN, QVAL).
 - **The hand-built DDS** (DM, value-level BMI, an ISO 8601 VSDTC) gets a seed method on all 18
   Derived items. Its define.xml passes the XSD and all 197 rules defineutils evaluates.
+
+## Provenance
+
+Each run declares the method libraries it read (`IN.METHODS.1`, `IN.METHODS.2`, ... in the order
+given, each named by its file's `name`, versioned by the start of its checksum) and, when it
+exists, the define patch (`IN.PATCH.DEFINE`). It records a `generation` activity
+`GEN.DDE.METHODS` informed by the defaults loader's run, and stamps every method it created and
+every item it gave a method with `generatedBy: [GEN.DDE.METHODS]`. Two runs on the same input
+write the same DDS apart from `inputs` and `generation` (the patch's checksum and the run's
+times). The linker (stage L) reads its output and binds each method's parameters to source
+items.
 
 ## Tests
 

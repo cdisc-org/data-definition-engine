@@ -1,4 +1,4 @@
-"""Run the DDE stages A-H for one study, from its study design to define.xml and the annotated CRF.
+"""Run the DDE stages A-L-H for one study, from its study design to define.xml and the annotated CRF.
 
 | Stage | Program | Writes |
 |---|---|---|
@@ -9,7 +9,10 @@
 | E | loaders/pagerefs | DDS3 (with Origin and pages), origin-review.yaml |
 | F | loaders/defaults | DDS4 (with well-known defaults), defaults-report.yaml |
 | G | loaders/methods | DDS5 (with methods), define-patch.yaml, methods-report.yaml |
+| L | loaders/linker (+ ``dds validate`` when installed) | DDS6 (with backward lineage), linker-report.yaml |
 | H | generators/define/define_generator.py (+ defineutils) | define.xml |
+
+Stages run in that order (L, the linker, comes after G and before H; ``--from L`` re-runs it).
 
 Each stage runs as a subprocess in the folder it needs (``define-xml/`` and
 ``generators/define/`` use flat imports; the loaders run as packages from ``src/``), with every
@@ -19,7 +22,9 @@ applies it and writes it back with what is still open. The define patch is the e
 applies it without writing it (``--patch_read_only``), and stage G rewrites it with what is still
 open once the defaults are filled and the methods attached, so the file a person edits has one
 writer. The run ends with a summary of open review items; with ``--strict`` it
-exits non-zero while any is open (a define.xml that fails schema validation counts as one).
+exits non-zero while any is open (a define.xml that fails schema validation counts as one, and
+so does a linked DDS that ``dds validate`` rejects: that check runs only when the DDS validator
+is installed as ``dds`` or named under ``commands: dds:``).
 
 The study YAML (paths relative to it)::
 
@@ -44,6 +49,7 @@ The study YAML (paths relative to it)::
     commands:            # optional; defaults shown
       crfvalidate: crfvalidate
       crfpdf: crfpdf
+      dds: dds           # the DDS validator; skipped when not on PATH (or set to "")
 """
 from __future__ import annotations
 
@@ -51,6 +57,7 @@ import argparse
 import hashlib
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -61,7 +68,8 @@ from typing import Any, Callable
 import yaml
 
 SRC = Path(__file__).resolve().parents[1]
-STAGES = ("A", "B", "C", "D", "E", "F", "G", "H")
+# in run order: the linker (L) runs after the methods loader (G) and before the Define generator (H)
+STAGES = ("A", "B", "C", "D", "E", "F", "G", "L", "H")
 PLACEHOLDER = "__PLACEHOLDER__"
 METHOD_SECTIONS = ("methods", "resources")   # the define patch sections the methods loader answers
 DEFAULT_DICTIONARY = SRC.parent / "data" / "defaults" / "well_known_defaults.json"
@@ -103,6 +111,8 @@ class Study:
     crfpdf: list[str]
     defaults: list[Path] = field(default_factory=lambda: [DEFAULT_DICTIONARY])
     methods: list[Path] = field(default_factory=lambda: [DEFAULT_METHODS])
+    #: the DDS validator (``dds``); None skips the check
+    dds: list[str] | None = None
 
     @property
     def dds_crf(self) -> Path:
@@ -127,6 +137,14 @@ class Study:
     @property
     def methods_report(self) -> Path:
         return self.output_dir / "methods-report.yaml"
+
+    @property
+    def dds_linked(self) -> Path:
+        return self.output_dir / "dds-linked.json"
+
+    @property
+    def linker_report(self) -> Path:
+        return self.output_dir / "linker-report.yaml"
 
     @property
     def define_patch_stage_a(self) -> Path:
@@ -179,7 +197,17 @@ def load_study(path: str | Path) -> Study:
         crfvalidate=shlex.split(str(commands.get("crfvalidate", "crfvalidate"))),
         crfpdf=shlex.split(str(commands.get("crfpdf", "crfpdf"))),
         defaults=files("defaults", DEFAULT_DICTIONARY), methods=files("methods", DEFAULT_METHODS),
+        dds=_dds_command(commands),
     )
+
+
+def _dds_command(commands: dict[str, Any]) -> list[str] | None:
+    """The DDS validator command: as named under ``commands: dds:`` ("" turns the check off),
+    else ``dds`` when it is on PATH, else None (the check is skipped)."""
+    if "dds" in commands:
+        value = commands.get("dds")
+        return shlex.split(str(value)) if value else None
+    return ["dds"] if shutil.which("dds") else None
 
 
 def file_value(data: dict[str, Any], key: str, path: Path) -> str:
@@ -197,12 +225,13 @@ def acrf_name(dds_file: Path) -> str:
         return "acrf.pdf"
     dds = dds.get("metaDataVersion", dds)
     acrfs = dds.get("annotatedCRFs") or []
-    href = acrfs[0].get("href") if acrfs and isinstance(acrfs[0], dict) else None
+    acrf = acrfs if isinstance(acrfs, dict) else (acrfs[0] if acrfs else None)
+    href = acrf.get("href") if isinstance(acrf, dict) else None
     return Path(href).name if href else "acrf.pdf"
 
 
 def steps(study: Study, python: str = sys.executable) -> list[Step]:
-    """Every step of stages A-H, in order. Stage D's PDF name is read from DDS2 when it runs."""
+    """Every step of stages A-L-H, in order. Stage D's PDF name is read from DDS2 when it runs."""
     out = study.output_dir
     refs = out / "acrf.pagerefs.json"
 
@@ -250,9 +279,14 @@ def steps(study: Study, python: str = sys.executable) -> list[Step]:
                                      "--report", str(study.methods_report)],
              SRC, [study.dds_defaults, study.define_patch, *study.methods],
              [study.dds_methods, study.define_patch, study.methods_report]),
-        Step("H", "define generator", [python, "define_generator.py", "-t", str(study.dds_methods),
+        Step("L", "linker", [python, "-m", "loaders.linker", "--dds_in", str(study.dds_methods),
+                             "--dds_out", str(study.dds_linked), "--report", str(study.linker_report)],
+             SRC, [study.dds_methods], [study.dds_linked, study.linker_report]),
+        *([Step("L", "dds validate", study.dds + ["validate", str(study.dds_linked)],
+                out, [study.dds_linked], [], check=True)] if study.dds else []),
+        Step("H", "define generator", [python, "define_generator.py", "-t", str(study.dds_linked),
                                        "-d", str(study.define)],
-             SRC / "generators" / "define", [study.dds_methods], [study.define]),
+             SRC / "generators" / "define", [study.dds_linked], [study.define]),
         Step("H", "define.xml validation", [python, "-m", "defineutils.validate", "-d", str(study.define)],
              out, [study.define], [], check=True),
     ]
@@ -332,6 +366,10 @@ class Pipeline:
                 1 for entry in (review.get(section) or {}).values()
                 if not isinstance(entry, dict) or entry.get("pin") in (None, "", PLACEHOLDER))
         items["defaults noPages"] = len(_load_yaml(self.study.defaults_report).get("noPages") or {})
+        linker = _load_yaml(self.study.linker_report)
+        items["linker unmatched"] = sum(len(v or {}) for v in (linker.get("unmatched") or {}).values())
+        items["linker derived unbound"] = len(linker.get("derivedUnbound") or {})
+        items["linker noPages"] = len(linker.get("noPages") or [])
         items["validation failures"] = len(self.failed_checks)
         return items
 
@@ -373,7 +411,7 @@ def _count_open(path: Path, methods: bool = False) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m pipeline",
-                                     description="Run the DDE stages A-H for one study.")
+                                     description="Run the DDE stages A-L-H for one study.")
     parser.add_argument("--study", required=True, help="the study's pipeline.yaml")
     parser.add_argument("--from", dest="first", default="A", choices=STAGES, help="first stage to run")
     parser.add_argument("--to", dest="last", default="H", choices=STAGES, help="last stage to run")

@@ -8,14 +8,15 @@ The Data Definition Engine (DDE) is part of the CDISC 360i program. It populates
 
 ## Repository layout
 
-Seven programs live in `src/` — five loaders and two generators — plus the driver that runs them in order:
+Eight programs live in `src/` — six loaders and two generators — plus the driver that runs them in order:
 
 - `src/define-xml/` — **Define loader**. `create_define_json.py` reads a USDM JSON study design, calls the CDISC Library API for Biomedical Concepts and Dataset Specializations, and writes a Define-JSON file. Validation is against `define.yaml` (a LinkML/YAML schema). Unique structural feature: variable-level metadata is stored as `slices` *inside* each itemGroup, rather than as separate `DataSpecialization` itemGroups.
 - `src/loaders/crf/` — **CRF loader**. `crf_loader.py` is an *enrichment* loader: DDS in → DDS out. It reads the Define DDS plus the USDM, resolves each Biomedical Concept to a CRF Specialization, enriches it from CDASHIG and CDASH CT, and writes a **combined DDS** carrying both Define-XML and CRF metadata. Shared utilities live in `src/loaders/common/`.
 - `src/loaders/pagerefs/` — **Pagerefs loader** (Stage E). Another enrichment loader: it reads the `acrf.pagerefs.json` crfutils `crfpdf` writes beside the annotated CRF and writes each Define item's `origin` with its aCRF pages (`origin[].documents[].pages`). It refuses a pagerefs file that does not belong to its DDS and CRF (crf sha256, header OIDs, PDF name) and writes `origin-review.yaml`.
 - `src/loaders/defaults/` — **Defaults loader** (Stage F). It fills what is still unfilled from a dictionary of well-known defaults (`data/defaults/well_known_defaults.json`, schema `schemas/defaults/defaults.schema.json`; sponsor-editable, later files win), never changes a value another loader wrote, and writes `defaults-report.yaml`. Run on its own it rewrites `define-patch.yaml` with what is still open plus every answered value; the pipeline passes `--patch_read_only`, which applies the answers without rewriting it.
-- `src/loaders/methods/` — **Methods loader** (Stage G). The last enrichment loader: it gives every Derived Define item a `method` from a library of standard SDTM derivations (`data/methods/sdtm_methods.json`, schema `schemas/methods/methods.schema.json`; sponsor-editable, later files win) or a placeholder method for a person to write, applies the define patch's `methods` and `resources` answers, rewrites `define-patch.yaml` (its one writer in the pipeline), and writes `methods-report.yaml`.
-- `src/pipeline/` — **the driver**. `python -m pipeline --study data/protocols/<study>/pipeline.yaml` runs stages A (Define loader) → B (CRF loader) → C (CRF generator) → D (crfutils crfvalidate/crfpdf) → E (pagerefs loader) → F (defaults loader) → G (methods loader) → H (Define generator + defineutils), each as a subprocess in its own folder, and ends with the open review items (`--strict` fails while any is open).
+- `src/loaders/methods/` — **Methods loader** (Stage G). The last loader that fills Define metadata: it gives every Derived Define item a `method` from a library of standard SDTM derivations (`data/methods/sdtm_methods.json`, schema `schemas/methods/methods.schema.json`; sponsor-editable, later files win) or a placeholder method for a person to write, applies the define patch's `methods` and `resources` answers, rewrites `define-patch.yaml` (its one writer in the pipeline), and writes `methods-report.yaml`.
+- `src/loaders/linker/` — **Linker** (Stage L, between G and H). It writes the backward lineage into the combined DDS: each SDTM item's `origin.sourceItems` names the CRF fields it comes from (value lists with where clauses on --TESTCD where the source depends on the test), and each Derived item's names the items its method's parameters read (`SourceItem.parameter`). It reports what it cannot link (`linker-report.yaml`) rather than dropping it.
+- `src/pipeline/` — **the driver**. `python -m pipeline --study data/protocols/<study>/pipeline.yaml` runs stages A (Define loader) → B (CRF loader) → C (CRF generator) → D (crfutils crfvalidate/crfpdf) → E (pagerefs loader) → F (defaults loader) → G (methods loader) → L (linker, then `dds validate` when installed) → H (Define generator + defineutils), each as a subprocess in its own folder, and ends with the open review items (`--strict` fails while any is open).
 - `src/generators/define/` — **Define generator**. `define_generator.py` reads a DDS JSON file and emits Define-XML v2.1 using `odmlib`.
 - `src/generators/crf/` — **CRF generator**. `crf_generator.py` reads a DDS JSON file and emits ODM v1.3.2 or v2.0 CRFs. SDTM mapping annotations are always embedded, so one file is both the blank CRF and the aCRF; which you see is a rendering choice, not a different document. Requires **odmlib >= 0.2.1**.
 
@@ -62,6 +63,9 @@ python crf_generator.py -t ../../../output/NCT01797120-dds-crf.json \
 
 cd src/generators/crf && pytest        # 85 tests (5 need saxonche)
 
+# re-apply the shape fixes to the fixture after editing the script (it is idempotent)
+python src/generators/crf/tests/fixtures/normalize_dds_360i_crf.py     # from the repo root
+
 # Independent schema check against the vendored XSDs
 xmllint --noout --schema schemas/odm/2.0/ODM.xsd        output/crf-2.0.xml
 xmllint --noout --schema schemas/odm/1.3.2/ODM1-3-2.xsd output/crf-1.3.2.xml
@@ -84,30 +88,35 @@ python crf_loader.py \
   --cdashig 2.3 --cdashct 2026-03-27 \
   --patch_file ../../../output/crf-refinement.yaml --validate --debug
 
-cd src/loaders/crf && pytest           # 148 tests, no network
+cd src/loaders/crf && pytest           # 166 tests, no network
 ```
 
 Library responses are cached on disk under `.cache/cdisc_library/` (`--no_cache` to bypass), which makes the refinement loop free after the first run.
 
-### Pipeline (`src/pipeline/`), pagerefs loader (`src/loaders/pagerefs/`), defaults loader (`src/loaders/defaults/`) and methods loader (`src/loaders/methods/`)
+### Pipeline (`src/pipeline/`), pagerefs loader (`src/loaders/pagerefs/`), defaults loader (`src/loaders/defaults/`), methods loader (`src/loaders/methods/`) and linker (`src/loaders/linker/`)
 
 ```bash
 cd src
-python -m pipeline --study ../data/protocols/NCT01797120/pipeline.yaml            # stages A-H
+python -m pipeline --study ../data/protocols/NCT01797120/pipeline.yaml            # stages A-G, L, H
 python -m pipeline --study ../data/protocols/NCT01797120/pipeline.yaml --from E   # after answering origin-review.yaml
 python -m pipeline --study ../data/protocols/NCT01797120/pipeline.yaml --from F   # after answering define-patch.yaml or editing a defaults dictionary
 python -m pipeline --study ../data/protocols/NCT01797120/pipeline.yaml --from G   # after answering only its methods/resources, or editing a method library
+python -m pipeline --study ../data/protocols/NCT01797120/pipeline.yaml --from L   # link again (and generate define.xml)
 python -m loaders.defaults --dds_in ../output/NCT01797120/dds-origin.json --dds_out /tmp/dds-defaults.json \
     --report /tmp/defaults-report.yaml   # standalone; add --patch_file to rewrite a define patch
 python -m loaders.methods --dds_in ../output/NCT01797120/dds-defaults.json --dds_out /tmp/dds-methods.json \
     --report /tmp/methods-report.yaml --patch_file /tmp/define-patch.yaml   # standalone
-cd src/pipeline && pytest           # 13 tests, stages stubbed; G and H also run for real
+python -m loaders.linker --dds_in ../output/NCT01797120/dds-methods.json --dds_out /tmp/dds-linked.json \
+    --report /tmp/linker-report.yaml     # standalone
+cd ~/src/DataExchange-DDS && PYTHONPATH=tools python -m dds validate /tmp/dds-linked.json   # the DDS validator
+cd src/pipeline && pytest           # 16 tests, stages stubbed; G, L and H also run for real
 cd src/loaders/pagerefs && pytest   # 22 tests, no network
 cd src/loaders/defaults && pytest   # 73 tests, no network
 cd src/loaders/methods && pytest    # 169 tests, no network; MSG v2 and CDISC 2019 oracles
+cd src/loaders/linker && pytest     # 20 tests, no network
 ```
 
-Stage D needs crfutils (`crfvalidate`, `crfpdf`) on `PATH` or named under `commands:` in the study YAML. The review files (`define-patch.yaml`, `crf-refinement.yaml`, `origin-review.yaml`) sit beside the study YAML; generated files go to `output_dir`. The define patch has one writer: stage A applies it but writes its full list to `output_dir/define-patch-stageA.yaml`, stage F applies it with `--patch_read_only`, and stage G rewrites it (a run that stops before G leaves it as it was). `defaults:` and `methods:` in the study YAML list the defaults dictionaries and the method libraries (default: the shared one of each).
+Stage D needs crfutils (`crfvalidate`, `crfpdf`) on `PATH` or named under `commands:` in the study YAML. The review files (`define-patch.yaml`, `crf-refinement.yaml`, `origin-review.yaml`) sit beside the study YAML; generated files go to `output_dir`. The define patch has one writer: stage A applies it but writes its full list to `output_dir/define-patch-stageA.yaml`, stage F applies it with `--patch_read_only`, and stage G rewrites it (a run that stops before G leaves it as it was). `defaults:` and `methods:` in the study YAML list the defaults dictionaries and the method libraries (default: the shared one of each). `commands: dds:` names the DDS validator (default `dds` when on `PATH`; `""` turns it off); its failure is an open item.
 
 ### Loader (`src/define-xml/`)
 
@@ -159,13 +168,29 @@ Three rules follow, and breaking any of them silently produces a structurally va
 
 ## Methods loader architecture
 
-`MethodsLoader.process()` (`src/loaders/methods/methods_loader.py`, pipeline stage G, after the defaults loader; it reads `dds-defaults.json` and writes `dds-methods.json`, which stage H reads) gives every Define item (variable and value level) with a Derived origin a `method`, then runs the conformance checks, and writes the DDS and `methods-report.yaml`. It never changes an origin, and an item that already names a method keeps it.
+`MethodsLoader.process()` (`src/loaders/methods/methods_loader.py`, pipeline stage G, after the defaults loader; it reads `dds-defaults.json` and writes `dds-methods.json`, which the linker reads) gives every Define item (variable and value level) with a Derived origin a `method`, then runs the conformance checks, and writes the DDS and `methods-report.yaml`. It never changes an origin, and an item that already names a method keeps it.
 
 - **The library** (`library.py`, `data/methods/sdtm_methods.json`, schema `schemas/methods/methods.schema.json`; later files win) holds shared methods in the MSG v2 style and `assignments` named like defaults entries. Ranking is the defaults ranking plus a value-level `where` (`{"VSTESTCD": "BMI"}`, admitted by the item's where clause through `loaders/common/where_clauses.py`), which outranks no `where` at equal name rank. A shared method is copied into `methods` once, with `basis` dropped and the DDS-required OIDs generated (`PA.`/`RV.`/`FE.`).
 - **An unmatched Derived item gets a placeholder method** `MT.<DS>.<VAR>` (the Define generator's own OID, value-level OIDs keep their suffix) with description `__PLACEHOLDER__` and an empty signature, so the generator's post-processing makes none on the loader's output.
 - **`conformance.py`** checks Define-XML 2.1 rules 73, 74, 56/210, 208/209, 221 and 42/43 (a method's document names a leaf the generator writes), a signature on every method and exactly one body per expression. A failure stops the loader before it writes; a placeholder description is an open item, not a failure.
 - **Validation** (`tests/fixtures/`, see its README): `oracle_from_define.py` builds a DDS without method references from a CDISC define.xml, plus the source's `ItemRef/@MethodOID` answers. On SDTM-MSG v2.0 the seed alone matches 77 of 91 Derived items, and the seed plus the study file `msg_v2_methods.json` matches all 91. The CDISC 2019 SDTM example is pinned item by item, and a hand-built DM/BMI/ISO 8601 DDS covers what neither makes Derived. `test_define_output.py` runs stages G and H as subprocesses and checks the XSD and the defineutils conformance rules (skipped without defineutils >= 0.4.0). Domain filters and the `bothLevels` parent lookup differ on purpose: filters read the itemGroup's `domain` (QSPH and QSSL are both QS), while the parent of a value list is looked up in its own itemGroup.
 - **The review loop is the define patch** (`--patch_file`): `define_patch.py` has `methods` (OID -> name, type, description, `documents: [{leafID, pages}]`, physical pages only) and `resources` (leafID -> title, href: each supporting PDF once, written to DDS root `resources`). The loader applies the answers to the placeholders it just made (its input has none, so every re-run makes them again and applies the same answers), then rewrites the whole patch. A document whose leaf has no title and href yet waits, and the leaf is listed open. Stage A ignores both sections; a standalone defaults rewrite carries their answers over (a method answer is kept while some Derived item would get that placeholder OID). The pipeline counts `define patch open methods` apart from the other patch values, and `--from G` is the re-run after answering them.
+
+## Traceability: provenance and the linker
+
+The loaders write the DDS traceability model as they load (handoff `DataExchange-DDS/plans/DDE_TRACEABILITY_HANDOFF.md`, W0/W5/W6). The shared code is `src/loaders/common/provenance.py` (stdlib only, so the Define loader imports it too) and `dds_io.py`.
+
+- **Every DDS a loader saves has no `null`** (`save_dds` strips them, W0) and **every document reference has an OID** (`assign_document_oids`: `DR.<item OID>`/`DR.<method OID>`). `normalize_dds` repairs the older shapes on input (origin as a dict, a list `annotatedCRFs`, coding lists, root `conceptProperties`, `standardOID`, `SPECIAL-PURPOSE`), so generators and loaders accept both.
+- **Provenance per run**: each loader declares its `inputs` (a file with `checksum`, an API source with `retrieved`; `Input.type` must be a DDS InputType, `file_input` raises otherwise), adds a `generation` activity (`GEN.DDE.DEFINE`, `.CRF`, `.PAGEREFS`, `.DEFAULTS`, `.METHODS`, `.LINKER`; `toolVersion: unreleased`, `toolRevision` the commit, `used`, `informedBy` the previous run) and stamps what it wrote with `generatedBy`. The Define and CRF loaders also set the root `profile` claims (`define-xml/sdtm/1.0`, `crf/1.0`), `version`, `href` and `creationDateTime`.
+- **`implements`, not codings, names a source specification**: Define items name their SDTMIG variable and COSMoS dataset specialization (the SDTM profile allows no `coding` on items; `provenance.dss_ids` reads either); forms, concepts, CRF items and study events name their USDM element, CRF specialization, biomedical concept and CDASHIG field. A Protocol-origin item names a USDM element (MP-06).
+- **Validation**: every loader's `--validate` checks the CRF profile's view (`profiles.crf_view`); the CRF profile is a copy of the DDS one (`schemas/dds/profiles/crf/README.md`). The full check is the DDS validator, `dds validate`, which the pipeline runs after stage L when installed.
+
+`Linker.process()` (`src/loaders/linker/linker.py`) groups each CRF field's targets (`crfSdtmTarget.links` and `.variables`) by SDTM variable and adds the field to the variable's origin `sourceItems`. Rules that matter:
+
+- **The test is read from structured data, never annotation text**: value-level items coded with the concept's dataset specialization, then the concept's `SDTM` alias (`VSTESTCD = SYSBP`), then its biomedical concept code in the --TESTCD code list. A variable collected by two or more fields for two or more tests gets a value list (`VL.<DS>.<VAR>`, items `IT.<DS>.<VAR>.<TEST>`, where clauses `WC.<DS>.<TESTCD>.<TEST>`); the parent's origin moves to them. One field shared by several concepts stays at variable level. The test variable itself is a condition, never a target.
+- **Origins**: Protocol becomes Assigned/Sponsor; Derived items get sources from their method's parameters (exact name, then domain stem `--TESTCD` → VSTESTCD, then the one dataset that has it, DM preferred), each with `parameter` set, so LN-07 holds for shared methods. A placeholder method (no parameters) leaves its item unbound and open.
+- **Its input is the combined DDS only**: references are local OIDs; `dds split` makes linked instances and should strip the CRF's `SDTMItemOIDs` aliases, which name SDTM OIDs.
+- On NCT01797120 the remaining open items are real: CDASH variables the Define lacks (LBNAM, LBSCAT, LBCLSIG, ...), placeholder methods, and date+time pairs concatenated into one --DTC (LN-10 has no value-list form for them).
 
 ## Generator architecture
 
@@ -174,7 +199,7 @@ Three rules follow, and breaking any of them silently produces a structurally va
 1. **Load JSON** — fail fast with `sys.exit(1)` on `JSONDecodeError`.
 2. **Initialize `define_objects`** — a dict of lists, one per Define-XML element type (`ItemDef`, `ItemGroupDef`, `CodeList`, `MethodDef`, `WhereClauseDef`, `ValueListDef`, `CommentDef`, `leaf`). Every loader writes into this shared dict.
 3. **Dispatch sections to loaders** via the `LOADERS` registry in `define_generator.py`, in `SECTION_ORDER`. Each top-level list in the DDS JSON (`itemGroups`, `conditions`, `whereClauses`, `codeLists`, `methods`, `standards`, `annotatedCRFs`, `concepts`, `conceptProperties`, `dictionaries`, `comments`, `documents`) maps to a loader class. Study-level scalars are not dispatched: `study.Study` receives the *whole* template dict and writes `define_objects["Study"]` and `["MetaDataVersion"]`. Adding a new section means adding both a loader class and a `LOADERS` entry.
-4. **Post-process** — `post_processing.PostProcessing` walks finished `define_objects` to add cross-cutting content. As a safety net it auto-creates (and logs) a `__PLACEHOLDER__` `MethodDef` and wires `MethodOID` onto the `ItemRef` for any `ItemDef` whose `Origin.Type == "Derived"` and whose ItemRef has no `MethodOID` yet; `DefineGenerator.method_summary` records them. In the pipeline it should never fire: stage H reads the methods loader's `dds-methods.json`, where every Derived item names a method.
+4. **Post-process** — `post_processing.PostProcessing` walks finished `define_objects` to add cross-cutting content. As a safety net it auto-creates (and logs) a `__PLACEHOLDER__` `MethodDef` and wires `MethodOID` onto the `ItemRef` for any `ItemDef` whose `Origin.Type == "Derived"` and whose ItemRef has no `MethodOID` yet; `DefineGenerator.method_summary` records them. In the pipeline it should never fire: stage H reads the linker's `dds-linked.json`, where every Derived item names a method.
 5. **Build the odmlib document tree** — `_build_doc()` assembles `ODM → Study → MetaDataVersion`, attaches Standards, AnnotatedCRF, and appends each element list under `MetaDataVersion`.
 6. **Write XML** via `odm.write_xml()`.
 
@@ -196,7 +221,7 @@ Both `define.yaml` (loader's schema) and the generator's loader classes encode a
 
 **The known drift cases are closed (2026-10-24)**: the current Define loader writes a real `studyName`; `concepts`/`conceptProperties` are ReifiedConcept/ConceptProperty per the DDS schema, and the generator's loaders skip them (a legacy dictionary-shaped entry still becomes an external CodeList); a combined DDS's CDASHIG standard is skipped because Define-XML 2.1 has no `Standard/@Name` for it (`constants.DEFINE_STANDARD_NAMES`). `tests/test_combined_dds.py` pins this. A combined DDS still carries placeholders (`Length`, `Origin`) until the define patch is answered, so its define.xml fails XSD validation until then. See `FIXES.md` §2.2.
 
-**Origin pages** come from `origin[].documents[].pages` (integers; the pagerefs loader writes them): one contiguous run becomes `FirstPage`/`LastPage`, otherwise space-separated `PageRefs`. The `__PLACEHOLDER__` `PDFPageRef` is written only for a Collected/Investigator origin with no pages. Every origin `def:DocumentRef` uses the DDS `annotatedCRFs[0].leafID`. The page logic lives in `DefineObject.document_ref()`, shared with methods. **Leaves** come from `annotatedCRFs`, the legacy root `documents` and root `resources` (`documents.Resources`: entries with a `leafID`; Resource entries without one are skipped), each written once; `find_object()` matches a leaf by `ID`, since `def:leaf` has no OID.
+**Origin pages** come from `origin[].documents[].pages` (integers; the pagerefs loader writes them): one contiguous run becomes `FirstPage`/`LastPage`, otherwise space-separated `PageRefs`. The `__PLACEHOLDER__` `PDFPageRef` is written only for a Collected/Investigator origin with no pages. Every origin `def:DocumentRef` uses the DDS annotated CRF's `leafID` (`annotatedCRFs` is one object in the Define-XML profile; the generator still reads the older one-element list). The page logic lives in `DefineObject.document_ref()`, shared with methods. **Leaves** come from `annotatedCRFs`, the legacy root `documents` and root `resources` (`documents.Resources`: entries with a `leafID`; Resource entries without one are skipped), each written once; `find_object()` matches a leaf by `ID`, since `def:leaf` has no OID.
 
 **Methods** (`methods.py`) read the DDS `Method` shape, held in ODM v2.0 style, and downgrade it for Define-XML 2.1: inline `expressions[].expression` becomes a `FormalExpression` (`context` required), while `signature` and `externalCodeLib` expressions are dropped and counted in `method_summary`. `type` Transformation becomes Computation with a warning; Analysis, Display and anything else rule 209 rejects raise `ValueError`. The legacy flat keys (`context`, `code`, `document`, `pages`) are a fallback, and string `pages` are written as `NamedDestination`. `tests/test_methods.py` pins this.
 
@@ -239,9 +264,10 @@ For research and codebase exploration, use parallel Explore subagents by default
 - `DEFAULT_METADATA_LOADER.md` — the defaults loader plan: decisions, dictionary format, the seed tables with each entry's basis, and what it leaves for a person.
 - `data/defaults/README.md`, `src/loaders/defaults/README.md` — the defaults dictionary (provenance, how to change it) and the loader.
 - `Plan SDTM MethodDef Loader for the DDS.md`, `DDS_FOR_METHODS.md` — the methods loader plan (stage G: M0 generator, M1 library, M2 loader, M3 review loop, M4 pipeline and M5 validation done; M6 deferred) and the DDS model changes it needs (PR-DDS-3/4). `data/methods/README.md` — the SDTM method library (provenance, how to change it); `schemas/methods/methods.schema.json` freezes the PR-DDS-3 slot names until the upstream model carries them, so do not edit `schemas/dds/dds.yaml` locally.
+- `src/loaders/linker/README.md` — the linker: matching rules, origins, Derived binding, the report. `~/src/DataExchange-DDS/plans/DDE_TRACEABILITY_HANDOFF.md` — the traceability work it and the provenance code implement.
 - `FIXES.md` — issues found while implementing CRF generation: what was fixed, what is pre-existing and still open (including the loader/generator drift above), and what to report upstream to odmlib and the CDISC ODM team.
 - `CRF_GEN_PLAN.md` — the CRF generation plan (milestones, DDS model additions, mapping tables). M0 and M2–M5 are implemented; M1 (upstream DDS PRs) and M6 (XSLT stylesheets) are not.
-- `schemas/dds/profiles/crf/README.md` — the CRF profile: why the hand-written JSON Schema is what `--validate` uses today, and what unblocks the LinkML one.
+- `schemas/dds/profiles/crf/README.md` — the CRF profile, copied from DataExchange-DDS (do not edit the copy), and strip-and-validate of a combined DDS through `profiles.crf_view`.
 - `data/crf_specializations/PROVENANCE.md` — where the draft CRF Specializations CSV came from and its known coverage gaps.
 - `data/README.md` — which protocol files exist, their USDM version, and the producing tool.
 - `README.md` — links to related external repos (DDS model definition, USDM loader origins, CRF generators, project wiki).

@@ -1,95 +1,71 @@
 # DDS CRF Profile
 
-Validation schema for a DDS instance carrying CRF metadata — the authoring contract for
-`crf_loader.py` and the validation overlay for `crf_generator.py`.
+The DDS profile for CRF metadata: the authoring contract for `crf_loader.py` and the validation
+overlay for `crf_generator.py`. The three files are **copies of the DataExchange-DDS profile**
+(`profiles/crf/` on its traceability branch, commit dc40474, 2026-12-20). Do not edit them here:
+change them upstream and copy them again.
 
-## Two files, two different roles
+| File | Role |
+|---|---|
+| `profile.yaml` | the LinkML differential: what the profile tightens in `dds.yaml`, and its extension slots |
+| `snapshot.yaml` | the base model with the differential applied (`profiles/dds_profile_snapshot.py`) |
+| `crf.schema.json` | the JSON Schema generated from the snapshot (draft 2019-09, closed); what `--validate` runs |
 
-| File | Role | Usable today |
-|---|---|---|
-| `crf.schema.json` | what `crf_loader.py --validate` actually runs | **yes** |
-| `profile.yaml` | the LinkML differential to upstream into DataExchange-DDS | not yet — see below |
+The profile's id is `https://cdisc.org/dds/profiles/crf`; an instance claims it as
+`https://cdisc.org/dds/profiles/crf/1.0` in its root `profile` list. The CRF loader writes that
+claim, and the Define-XML SDTM claim `https://cdisc.org/dds/profiles/define-xml/sdtm/1.0` beside
+it, since a combined instance carries both stages.
 
-### `crf.schema.json` — hand-written and self-contained
-
-A JSON Schema (2020-12) that constrains the CRF-owned content and tolerates the
-Define-XML content sharing the same instance, so a **combined** DDS validates without
-being stripped first. It is deliberately not generated: it has no dependency on a
-DataExchange-DDS release, so `--validate` works now.
-
-What it enforces: OID patterns per group type (`IG.FORM.`/`IG.SEC.`/`IG.CON.`, `IT.CRF.`,
-`CL.`, `SE.`), required attributes on each CRF group type, `repeating` from the ODM value
-set, the CRF data-type and origin subsets, that every item shows a question or a prompt,
-that study events reference only Form OIDs, and that a CDASHIG standard is present.
-
-### `profile.yaml` — the upstream differential, blocked on PR-DDS-1
-
-Authored against `dds.yaml` **plus** the base-model additions listed as PR-DDS-1 in
-`CRF_GEN_PLAN.md` §3.1, which have not landed upstream. It relies on slots and enum values
-that do not exist in the current `DataExchange-DDS/model/dds.yaml`:
-
-```
-IsODMItem.question, .prompt, .definition, .mappingInstructions, .unitsItem
-ItemGroup.repeating
-Alias class, Labelled.aliases widening
-ItemGroupType permissible value  Concept
-StandardName permissible value   CDASHIG
-StudyEvent class + MetaDataVersion.studyEvents, StudyEventType enum
-```
-
-A LinkML profile may only **tighten** a base model, never add to it, so this file cannot
-be snapshotted or used to generate a JSON Schema until PR-DDS-1 merges. It is committed
-here as the authoring record and as the thing to open upstream.
-
-Once PR-DDS-1 lands, in `~/src/DataExchange-DDS`:
-
-```bash
-python profiles/dds_profile_snapshot.py --base model/dds.yaml \
-    --differential profiles/crf/profile.yaml --output profiles/crf/snapshot.yaml
-gen-json-schema --closed --top-class MetaDataVersion \
-    profiles/crf/snapshot.yaml > profiles/crf/crf.schema.json
-```
-
-and the generated schema replaces the hand-written one here.
-
-## Why these files live in the DDE for now
-
-`schemas/dds/dds.yaml` is a **generated mirror** — DataExchange-DDS copies `model/dds.yaml`
-into it via the `copy-define.yml` GitHub Action, and profiles are not part of that copy.
-These two files were authored here so the CRF work is not blocked on an upstream release.
-When PR-DDS-1 and the CRF profile merge upstream, extend that action to copy
-`profiles/*/snapshot.yaml` and `profiles/*/*.schema.json` into `schemas/dds/profiles/`, and
-delete the local copies.
+What the schema requires that the hand-written schema it replaced did not: the root claim,
+`inputs`, `generation` and `creationDateTime`; `implementsConcept` and `items` on every Concept
+group, and `slices` on every Form; one `coding` object per code list item; at least one
+`codeListItems` entry per code list; `aliases` as `Alias` objects. The retired
+`crfSpecializationRef` and `crfActivityRef` slots are gone: the loader writes `implements`
+references to the CRF specialization and the USDM activity instead.
 
 ## Extension slots
 
-Slots annotated `dds.profile.extension: true` in `profile.yaml` are CRF-specific
-additions, not part of the base model:
-
-`crfSpecializationRef`, `crfImplementationOption`, `crfScenario`, `crfSectionInstructions`,
-`crfActivityRef`, `crfRenderingHint` (on ItemGroup); `crfSelectionType`, `crfDisplayHidden`,
-`crfDerived`, `crfPrepopulatedCoding`, `crfSdtmTarget` (on Item); `crfEncounterRef`
-(on StudyEvent).
+Slots annotated `dds.profile.extension: true` in `profile.yaml` are CRF additions, not part of
+the base model: `crfImplementationOption`, `crfScenario`, `crfSectionInstructions`,
+`crfRenderingHint` (ItemGroup); `crfSelectionType`, `crfDisplayHidden`, `crfDerived`,
+`crfPrepopulatedCoding`, `crfSdtmTarget` (Item); `crfEncounterRef` (StudyEvent; a candidate to
+retire in favour of `implements`).
 
 ## Validating a combined Define-XML + CRF instance
 
-Each profile's generated schema is closed, so neither validates a combined instance
-directly. The rule is **strip-and-validate**: validate against each profile after removing
-the *other* profile's extension slots. There is no union profile.
-
-`loaders.common.profiles` implements it:
+Each profile's schema is closed, so neither validates a combined instance directly. The rule is
+**strip-and-validate**: validate each profile's *view* of the instance. There is no union
+profile. `loaders.common.profiles.crf_view` builds the CRF view the way the DDS validator
+(`dds validate`, rule CF-02) does: the header, provenance and links; only the CRF claims; the
+Form, Section and Concept groups and the code lists, where clauses, conditions and methods they
+use; the study events; and the standards that content references. The Define-only root slots
+(`annotatedCRFs`, `analyses`, `displays`) are left out.
 
 ```python
-from loaders.common.profiles import (profile_extension_slots, strip_extensions,
-                                     validate_against_profile)
+from loaders.common.profiles import crf_view, validate_against_profile
+from loaders.common.provenance import strip_nulls
 
-errors = validate_against_profile(instance, "crf.schema.json")
-stripped = strip_extensions(instance, profile_extension_slots("profile.yaml"))
+errors = validate_against_profile(crf_view(strip_nulls(instance)), "crf.schema.json")
 ```
 
-The hand-written `crf.schema.json` is open enough that stripping is not required for it
-today; the helper exists because the generated, closed schema will require it.
+Every loader's `--validate` runs this. `crf_view` does not strip the Define-XML profile's
+extension slots (DocumentReference `type`, `firstPage`, `lastPage`, `destination`), because they
+sit on the origins of tabulation items, which the CRF view leaves out.
+`profile_extension_slots` and `strip_extensions` remain for an instance that needs them.
 
-The two profiles' constraints on shared classes are designed to be compatible: CRF groups
-keep the `IG.` prefix, CRF items keep `IT.`, carry `mandatory`, a Define-compatible
-`dataType`, and `origin.type`/`origin.source`, and add no range checks.
+The full check of both views, the lineage rules and the provenance rules is the DDS validator:
+
+```bash
+cd ~/src/DataExchange-DDS
+PYTHONPATH=tools python -m dds validate path/to/dds.json [--format json]
+```
+
+The pipeline runs it after the linker (stage L) when it is installed as `dds` or named under
+`commands: dds:` in the study YAML.
+
+## Updating the copy
+
+The DataExchange-DDS `copy-define.yml` workflow copies only `model/dds.yaml` to `schemas/dds`.
+Until it is extended to copy `profiles/*/profile.yaml`, `snapshot.yaml` and `*.schema.json`,
+copy the three files by hand from `~/src/DataExchange-DDS/profiles/crf/` and record the commit
+above. `schemas/dds/dds.yaml` itself is still the generated mirror: do not edit it here.

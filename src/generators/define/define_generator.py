@@ -122,6 +122,11 @@ class DefineGenerator:
             logging.error(f"Invalid JSON in {self.dds_file}: {e.msg} at line {e.lineno}")
             print(f"ERROR: Invalid JSON in {self.dds_file}: {e.msg} at line {e.lineno}", file=sys.stderr)
             sys.exit(1)
+        # The Define-XML profile holds the annotated CRF as one reference; files written before
+        # hold a list. The loaders below read a list.
+        for key in ("annotatedCRFs", "annotatedCRF"):
+            if isinstance(template_objects.get(key), dict):
+                template_objects[key] = [template_objects[key]]
         # the aCRF leaf every def:DocumentRef points at comes from the DDS when it names one
         acrfs = template_objects.get("annotatedCRFs") or template_objects.get("annotatedCRF") or []
         if acrfs and isinstance(acrfs[0], dict) and acrfs[0].get("leafID"):

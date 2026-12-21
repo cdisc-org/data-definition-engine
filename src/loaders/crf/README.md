@@ -60,14 +60,19 @@ It also runs as a module from `src/`: `python -m loaders.crf.crf_loader ...`.
 | `--cache_dir` / `--no_cache` | `.cache/cdisc_library` | disk cache of Library responses |
 | `--include_uncovered` | off | placeholder concepts for BCs with no CRF specialization |
 | `--debug` | off | writes `debug_crf_*.json` beside `--dds_out` |
+| `--dds_version` / `--href` | `0.1.0` (or the input's) / none | the instance's own `version` and `href` |
 
 ## What it does
 
 `CrfLoader.process()` runs:
 
-1. **Normalize the input DDS** — repairs `origin` written as a dict, `length: null`, and
-   the legacy `annotatedCRF` key. If `studyName` is null (which puts the literal string
-   `None` into every OID) the header is recomputed from the USDM and the OIDs rewritten.
+1. **Normalize the input DDS** (`loaders.common.dds_io.normalize_dds`): repairs `origin`
+   written as a dict, `length: null`, the legacy `annotatedCRF` key and an `annotatedCRFs`
+   list (one reference with an OID now), code list item `coding` lists (one object now), a root
+   `conceptProperties` list (inlined into its concepts), `standardOID` on an item group
+   (`standard`) and a hyphenated class name (`SPECIAL PURPOSE`). If `studyName` is null (which
+   puts the literal string `None` into every OID) the header is recomputed from the USDM and the
+   OIDs rewritten. Then it declares its inputs (see [Provenance](#provenance)).
 2. **Read the SoA** — activities and encounters ordered by their `previousId`/`nextId`
    chains, epochs and timings resolved.
 3. **Resolve Biomedical Concepts** — reusing the `concepts` the Define loader already
@@ -104,6 +109,10 @@ It also runs as a module from `src/`: `python -m loaders.crf.crf_loader ...`.
    VSTEST = Systolic Blood Pressure`, plus the values of hidden items prefilled with a
    direct mapping, `LBCAT = CHEMISTRY`) and their links (`SDTMItemOIDs`). A shared item
    whose prefilled value or links differ between concepts splits into a concept-scoped OID.
+   `SDTMItemOIDs` names SDTM item OIDs, so it is only valid while both stages share one
+   instance: `dds split` should strip it from an eCRF instance of its own.
+   This is forward lineage only. The linker (stage L, [`src/loaders/linker`](../linker/README.md))
+   writes the backward lineage, the SDTM items' `origin.sourceItems`.
 
 ### OID conventions
 
@@ -116,6 +125,42 @@ Chosen so a combined DDS has no collisions with the Define-side OIDs.
 | Codelist | `CL.CDASH.<C>[.<crf_group_id>]` / `CL.CRF.<crf_group_id>.<var>` | `CL.CDASH.C66770` |
 | Study event | `SE.<ENCOUNTER>` | `SE.C1D1` |
 | Standards | `STD.CDASHIG`, `STD.CDASHCT` | |
+
+### What it references (`implements`)
+
+Every element the loader builds from a published specification names it with an `implements`
+reference (an ExternalReference naming exactly one declared input or standard):
+
+| Element | References |
+|---|---|
+| Form | its USDM activity (`<usdm href>#Activity_6`) |
+| Concept | its CRF specialization, its biomedical concept and SDTM dataset specialization (COSMoS), and its USDM biomedical concept |
+| CRF item | its CDASHIG field; its USDM biomedical concept property when one matched; for a prefilled (Protocol) field, its concept's USDM biomedical concept when no property matched (rule MP-06) |
+| Study event | its USDM encounter and scheduled activity instance |
+
+These replace the retired `crfSpecializationRef` and `crfActivityRef` slots. A study event's
+timing is a `timing` alias (`Before P28D (Up to 28 days before)`), not an inline `occurrence`.
+Every Concept group names its concept (`implementsConcept`, `CONC.<usdm id>`), as the CRF
+profile requires. A shared item whose concepts disagree on the `conceptProperty` drops it.
+A CRF code list names the CT package it came from in `standard`: `STD.CDASHCT`, or
+`STD.SDTMCT` for a list only SDTM CT publishes.
+
+### Provenance
+
+The loader writes the DDS traceability header as it loads (handoff W5):
+- the root claims `https://cdisc.org/dds/profiles/crf/1.0` and
+  `https://cdisc.org/dds/profiles/define-xml/sdtm/1.0` (it replaces the legacy
+  `define-xml/1.0` claim), `version`, `href` (`--dds_version`, `--href`) and `creationDateTime`;
+- `inputs`: the USDM file (`IN.USDM`, with its checksum), the CRF specializations file
+  (`IN.LIB.CRF`), CDASHIG (`IN.LIB.CDASHIG`) and the CDASH CT package (`IN.CT.CDASH`), each
+  with its version, and for a CDISC Library source the earliest time a response it used was
+  retrieved (from the disk cache's records), plus the refinement file when one is applied;
+- a `generation` activity `GEN.DDE.CRF` (`toolVersion: unreleased`, `toolRevision` the git
+  commit, `used`, `informedBy` the Define loader's run);
+- `generatedBy: [GEN.DDE.CRF]` on every element it wrote.
+
+The enrichment loaders after it (pagerefs, defaults, methods, linker) add their own input and
+activity, each informed by the one before.
 
 ## The refinement file
 
@@ -185,9 +230,12 @@ forms for each visit.
 cd src/loaders/crf && pytest
 ```
 
-147 tests, no network access — the Library client is a `MagicMock` throughout. Fixtures
+166 tests, no network access — the Library client is a `MagicMock` throughout. Fixtures
 in `tests/fixtures/` cover the four group-selection priorities, CDASHIG class-level
 fallback, codelist subsetting, form/section/concept nesting and order, timing mapping,
 the empty-`activityIds` warning, patch round-tripping, profile validation, and the SDTM
 links (`test_sdtm_links.py`: parsing, CDASHIG corrections, links by specialization and by
-"admits", mapping codes, concept fixed values, splits on prefilled values).
+"admits", mapping codes, concept fixed values, splits on prefilled values), the `implements`
+references and the provenance header, and the shared `dds_io`/`provenance` helpers
+(`test_common_provenance.py`: the normalize fixes, saving without nulls, document OIDs, input
+types, activity chaining).

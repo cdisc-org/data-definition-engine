@@ -14,14 +14,23 @@ separate "children" itemGroups with type "DataSpecialization".
 import json
 import os
 import re
+import sys
 import argparse
 import hashlib
 import yaml
 import jmespath
+from pathlib import Path
 from cdisc_library_client import CDISCLibraryClient
 from collections import defaultdict
 from dotenv import load_dotenv
 from datetime import datetime
+
+# The shared provenance helpers live in src/loaders/common; this loader runs from its own
+# directory with flat imports, so put src/ on the path to reach them.
+_SRC = Path(__file__).resolve().parent.parent
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+from loaders.common import provenance  # noqa: E402
 
 # USDM extension attribute that carries the SDTM Dataset Specialization a
 # biomedical concept specializes. Producers that predate this extension put the
@@ -64,7 +73,7 @@ class USDMDefineJSONProcessor:
     
     def __init__(self, usdm_file, output_template, sdtmig, sdtmct,
                  studyversion, studydesign, docversion, cdisc_api_key, base_api_url=None,
-                 cosmosversion="v2", debug=False):
+                 cosmosversion="v2", debug=False, dds_version=None, href=None):
         """
         Initialize the USDM processor.
         
@@ -80,7 +89,9 @@ class USDMDefineJSONProcessor:
             base_api_url (str): CDISC Library base API URL (optional)
             cosmosversion (str): CDISC Cosmos API version
             debug (bool): Enable debug mode to save intermediate dictionaries
-            
+            dds_version (str): The instance's own version (default 0.1.0)
+            href (str): Where the instance is published (default: the output file name)
+
         Raises:
             ValueError: If sdtmct date format is invalid
         """
@@ -95,6 +106,18 @@ class USDMDefineJSONProcessor:
 
         with open(usdm_file, "r") as file:
             self.usdm_data = json.load(file)
+
+        # Metadata provenance (DDS traceability): what this run read, and when.
+        self.usdm_file = usdm_file
+        self.base_api_url = (base_api_url or provenance.LIBRARY_BASE).rstrip("/")
+        self.started = provenance.now()
+        self.dds_version = dds_version
+        self.href = href
+        self.applied_patches = []
+        # SDTM dataset specialization id -> {"package": date, "bcs": [USDM BC ids]}
+        self.dss_meta = {}
+        # dataset -> the CDISC Library path its SDTMIG metadata came from
+        self.dataset_paths = {}
 
         self.studyversion = studyversion
         self.studydesign = studydesign
@@ -130,12 +153,12 @@ class USDMDefineJSONProcessor:
             'methods': [],
             'comments': [],
             'standards': [],
-            # 'annotatedCRFs' (plural) is the slot name in define.yaml/dds.yaml; this
-            # was written as 'annotatedCRF' until 2026-08-31. define_generator.py accepts
-            # either key so files written before the rename still load.
-            'annotatedCRFs': [],
-            'concepts': [],
-            'conceptProperties': []
+            # No 'annotatedCRFs': the Define-XML profile holds the annotated CRF as one
+            # reference (with an OID), which this loader cannot know; the CRF loader writes it.
+            # Files written before hold a list (or the singular 'annotatedCRF'), which
+            # define_generator.py still reads. No root 'conceptProperties' either: it is not a
+            # DDS slot (a concept's properties are inlined in the concept).
+            'concepts': []
         }
 
         self.datasets_dict = {}
@@ -357,6 +380,7 @@ class USDMDefineJSONProcessor:
         dss_response = self.client.get_sdtm_latest_sdtm_datasetspecialization(self.cosmosversion, dss_id)
 
         self.all_dataset_data.append(dss_response)
+        self._record_dss(bc, dss_id, dss_response)
 
         dataset_name = dss_response['domain']
         variables = dss_response.get('variables', [])
@@ -1064,8 +1088,10 @@ class USDMDefineJSONProcessor:
             last_error = None
             for standard_oid, path_template in fallback_paths:
                 try:
-                    dataset_data = self.client.get_api_json(path_template.format(dataset_name=dataset_name))
+                    dataset_path = path_template.format(dataset_name=dataset_name)
+                    dataset_data = self.client.get_api_json(dataset_path)
                     self.used_extension_standards.add(standard_oid)
+                    self.dataset_paths[dataset_name] = dataset_path
                     break
                 except Exception as e:
                     last_error = e
@@ -1107,9 +1133,12 @@ class USDMDefineJSONProcessor:
             "structure": dataset_data['datasetStructure'] or "__PLACEHOLDER__",
             "isReferenceData": (dataset_data.get('_links', {}).get('parentClass', {}).get('title') == "Trial Design") or not any(v.get('name') in ("USUBJID", "POOLID") for v in all_vars),
             "keySequence": ["__PLACEHOLDER__"],
-            "standardOID": standard_oid or "__PLACEHOLDER__",
+            # the model's key (written as standardOID until 2026-12, which the generator never read)
+            "standard": standard_oid or "__PLACEHOLDER__",
+            # Define-XML 2.1 class names use spaces: the Library's "Special-Purpose" is SPECIAL PURPOSE
             "observationClass": {
                 "name": dataset_data.get("_links", {}).get("parentClass", {}).get("title", "").upper()
+                .replace("-", " ")
             },
             #TODO Here add future code for subClass in ADaM if needed
             "items": []
@@ -1888,8 +1917,8 @@ class USDMDefineJSONProcessor:
                         language = doc.get('language', {}).get('code')
                         break
 
-        current_time = datetime.now()
-        time_str = current_time.strftime("%Y-%m-%dT%H:%M:%S.%f") + "+00:00"
+        # UTC, to the second (datetime.now() is local time, which must not be labelled +00:00)
+        time_str = provenance.now()
 
         # Increment version and design for display (0-indexed internally, 1-indexed for display)
         version_display = self.studyversion + 1
@@ -1942,9 +1971,147 @@ class USDMDefineJSONProcessor:
         self.template['whereClauses'] = self.where_clauses
         self.template['conditions'] = self.conditions
         self.template['codeLists'] = list(self.code_lists_map.values())
+        self.record_provenance()
 
+        # A key with no value is left out rather than written as null (traceability W0). The
+        # in-memory template keeps its nulls: the patch file lists them as open values.
         with open(self.output_template, "w") as f:
-            f.write(json.dumps(self.template, indent=2))
+            f.write(json.dumps(provenance.strip_nulls(self.template), indent=2))
+
+    # -- metadata provenance (DDS traceability, plan section 6) ---------------------------------
+
+    # Trial design datasets: the USDM element their values come from (MP-06).
+    TRIAL_DESIGN_USDM = {"TS": "version", "TA": "design", "TE": "design", "TV": "design",
+                         "TI": "design", "TD": "design", "TM": "design"}
+    USDM_DATASET_STANDARDS = {"STD.SDTMIG": "SDTMIG", "STD.SDTMIG-AP": "SDTMIG-AP",
+                              "STD.SDTMIG-MD": "SDTMIG-MD"}
+
+    def _record_dss(self, bc, dss_id, dss_response):
+        """Remember a dataset specialization's package date and the USDM concepts that use it."""
+        links = (dss_response or {}).get('_links') or {}
+        package = re.search(r'/packages/([^/]+)/', ((links.get('parentPackage') or {}).get('href') or ''))
+        meta = self.dss_meta.setdefault(dss_id, {"package": None, "bcs": []})
+        if package:
+            meta["package"] = package.group(1)
+        if bc.get('id') and bc['id'] not in meta["bcs"]:
+            meta["bcs"].append(bc['id'])
+
+    def _usdm_href(self):
+        return provenance.file_href(self.usdm_file)
+
+    def _usdm_index(self):
+        """USDM BC id -> {property name: property id}, from the study version."""
+        index = {}
+        for bc in (self.study_version_data or {}).get('biomedicalConcepts') or []:
+            index[bc.get('id')] = {p.get('name'): p.get('id') for p in bc.get('properties') or []
+                                   if p.get('name') and p.get('id')}
+        return index
+
+    def _inputs(self):
+        """The inputs this run read: the USDM file, the SDTMIG releases, the SDTM CT package and
+        the COSMoS dataset specializations, and any define patch applied."""
+        inputs = [provenance.usdm_input(self.usdm_file, self.usdm_data, self.template.get('studyName'))]
+        standards = {s['OID']: s for s in self.template.get('standards') or []}
+        for std_oid, label in self.USDM_DATASET_STANDARDS.items():
+            std = standards.get(std_oid)
+            if not std:
+                continue
+            path = f"/mdr/sdtmig/{std['version'].replace('.', '-')}" if std_oid == "STD.SDTMIG" else \
+                f"/mdr/sdtmig/{label.split('-')[1].lower()}-{std['version'].replace('.', '-')}"
+            oid = "IN.LIB." + label
+            inputs.append({"OID": oid, "name": label, "type": "CDISC Library", "version": std['version'],
+                           "href": self.base_api_url + path, "retrieved": self.started, "standard": std_oid})
+        if self.sdtmct:
+            inputs.append({"OID": provenance.IN_SDTMCT, "name": "CDISC/NCI SDTM Controlled Terminology",
+                           "type": "Controlled Terminology", "version": self.sdtmct,
+                           "href": f"{self.base_api_url}/mdr/ct/packages/sdtmct-{self.sdtmct}",
+                           "retrieved": self.started, "standard": "STD.SDTMCT"})
+        packages = sorted({m["package"] for m in self.dss_meta.values() if m.get("package")})
+        if self.dss_meta:
+            name = "CDISC COSMoS SDTM dataset specializations (latest"
+            name += f"; packages {', '.join(packages)})" if packages else ")"
+            inputs.append({"OID": provenance.IN_COSMOS, "name": name, "type": "COSMoS",
+                           "version": packages[-1] if packages else self.cosmosversion,
+                           "href": f"{self.base_api_url}/cosmos/{self.cosmosversion}",
+                           "retrieved": self.started})
+        for i, patch in enumerate(self.applied_patches, start=1):
+            oid = "IN.PATCH.DEFINE" if i == 1 else f"IN.PATCH.DEFINE.{i}"
+            inputs.append(provenance.file_input(oid, patch, "Define patch (sponsor answers)",
+                                                "Sponsor Metadata"))
+        return inputs
+
+    def _implements(self, usdm_href, usdm_props):
+        """Give every dataset, variable and value-level item the external element it implements:
+        its SDTMIG dataset or variable, the COSMoS dataset specialization of a value-level item
+        and the USDM concept property it comes from; STUDYID and the trial design datasets get the
+        USDM element their values come from."""
+        version = self.study_version_data or {}
+        identifiers = version.get('studyIdentifiers') or []
+        study_identifier = next((i for i in identifiers if i.get('text') == self.template.get('studyName')),
+                                identifiers[0] if identifiers else None)
+        usdm_element = {"version": version.get('id'), "design": (self.studyDesignData or {}).get('id')}
+        standards = {s['OID']: s for s in self.template.get('standards') or []}
+        for group in self.item_groups:
+            dataset = group.get('domain') or group.get('name')
+            std_oid = group.get('standard') or group.get('standardOID')
+            path = self.dataset_paths.get(dataset)
+            std = standards.get(std_oid) or {}
+            label = f"{self.USDM_DATASET_STANDARDS.get(std_oid, 'SDTMIG')} {std.get('version', '')}".strip()
+            dataset_uri = f"{self.base_api_url}{path}" if path else None
+            if dataset_uri and std_oid in standards:
+                provenance.add_implements(group, provenance.ref(dataset_uri, standard=std_oid,
+                                                                label=f"{label} {dataset}"))
+            design_key = self.TRIAL_DESIGN_USDM.get(dataset)
+            for owner, item in provenance.walk_items([group]):
+                name = item.get('name')
+                if dataset_uri and std_oid in standards and name and name != "__PLACEHOLDER__":
+                    provenance.add_implements(item, provenance.ref(
+                        f"{dataset_uri}/variables/{name}", standard=std_oid, label=f"{label} {dataset}.{name}"))
+                for dss in provenance.dss_ids(item):
+                    meta = self.dss_meta.get(dss) or {}
+                    package = f" (package {meta['package']})" if meta.get('package') else ""
+                    if provenance.IN_COSMOS in self._declared:
+                        provenance.add_implements(item, provenance.ref(
+                            f"{SDTM_DSS_SYSTEM}/{dss}", input=provenance.IN_COSMOS, relation="specializes",
+                            label=f"SDTM dataset specialization {dss}{package}"))
+                    for bc_id in meta.get('bcs') or []:
+                        prop = usdm_props.get(bc_id, {}).get(name)
+                        target = prop or bc_id
+                        provenance.add_implements(item, provenance.ref(
+                            f"{usdm_href}#{target}", input=provenance.IN_USDM,
+                            label=f"USDM {target} ({name})" if prop else f"USDM {target}"))
+                if name == "STUDYID" and study_identifier and study_identifier.get('id'):
+                    provenance.add_implements(item, provenance.ref(
+                        f"{usdm_href}#{study_identifier['id']}", input=provenance.IN_USDM,
+                        label=f"USDM {study_identifier['id']} ({study_identifier.get('text')})"))
+                elif design_key and usdm_element.get(design_key):
+                    element = usdm_element[design_key]
+                    provenance.add_implements(item, provenance.ref(
+                        f"{usdm_href}#{element}", input=provenance.IN_USDM, label=f"USDM {element}"))
+
+    def record_provenance(self):
+        """Write the instance's claims and identity, its inputs and generation activity, and the
+        elements' implements references and generatedBy stamps (DDS traceability W5)."""
+        provenance.set_identity(self.template, self.dds_version,
+                                self.href or os.path.basename(self.output_template))
+        provenance.set_claims(self.template, provenance.SDTM_CLAIM)
+        self.template['inputs'] = []
+        for entry in self._inputs():
+            provenance.add_input(self.template, entry)
+        self._declared = provenance.input_oids(self.template)
+        self.template['generation'] = []
+        provenance.add_activity(self.template, provenance.activity(
+            provenance.GEN_DEFINE, "Define loader (create_define_json.py)", self._declared, self.started,
+            provenance.SDTM_CLAIM))
+        self._implements(self._usdm_href(), self._usdm_index())
+        # The Define-XML SDTM profile allows no coding on items: the dataset specialization a
+        # value-level item was built from is now an implements reference (added above).
+        for _, item in provenance.walk_items(self.item_groups):
+            item.pop('coding', None)
+        for element in list(provenance.walk_groups(self.item_groups)) + \
+                [item for _, item in provenance.walk_items(self.item_groups)] + \
+                self.where_clauses + self.conditions + list(self.code_lists_map.values()):
+            provenance.stamp(element, provenance.GEN_DEFINE)
 
     def save_debug_files(self, prefix="debug"):
         """
@@ -2659,6 +2826,7 @@ class USDMDefineJSONProcessor:
         if not patch:
             print("⚠️  Patch file is empty — nothing to apply")
             return
+        self.applied_patches.append(patch_file)
 
         # itemGroups — update any fully filled placeholder fields
         for ig in self.template.get('itemGroups', []):
@@ -2824,6 +2992,16 @@ def main():
         help="Enable debug mode to save intermediate dictionaries as JSON files"
     )
     parser.add_argument(
+        "--dds_version",
+        default=None,
+        help="The DDS instance's own version, recorded at its root (default: 0.1.0)"
+    )
+    parser.add_argument(
+        "--href",
+        default=None,
+        help="Where the DDS instance is published, recorded at its root (default: the output file name)"
+    )
+    parser.add_argument(
         "--validate",
         nargs='?',
         const="define.yaml",
@@ -2873,7 +3051,9 @@ def main():
         cdisc_api_key=args.cdisc_api_key,
         base_api_url=args.base_api_url,
         cosmosversion=args.cosmosversion,
-        debug=args.debug
+        debug=args.debug,
+        dds_version=args.dds_version,
+        href=args.href
     )
 
     processor.process()

@@ -1,7 +1,11 @@
 """Build DDS StudyEvents (visits) from USDM Encounters.
 
 One StudyEvent per Encounter, ordered by the SoA. The epoch name becomes the event's
-``category`` and the Encounter's ``scheduledAtId`` timing becomes its ``occurrence``.
+``category`` and the Encounter's ``scheduledAtId`` timing becomes a ``timing`` alias
+("Fixed P0D (Day 1)"), which the CRF generator writes as the StudyEventDef's timing Alias. The
+model's ``NominalOccurrence.timing`` is a reference to a ``Timing`` that no instance slot holds,
+so the inline ``occurrence`` written before is not used (traceability handoff). The event
+implements its USDM Encounter and the scheduled activity instance its timing comes from.
 
 ``itemGroups`` — the forms collected at a visit — comes from
 ``ScheduledActivityInstance.activityIds``. Every SoA Workbench 1.6 export seen so far
@@ -14,6 +18,7 @@ import logging
 from typing import Any
 
 from ..constants import CDISC_ORG_SYSTEM, STUDY_EVENT_OID_PREFIX, generate_oid
+from . import refs as R
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +26,13 @@ logger = logging.getLogger(__name__)
 class StudyEventBuilder:
     """Builds the DDS ``studyEvents`` list."""
 
-    def __init__(self, soa: Any) -> None:
-        """:param soa: a :class:`loaders.crf.usdm.soa.SoA`"""
+    def __init__(self, soa: Any, refs: R.Refs | None = None) -> None:
+        """
+        :param soa: a :class:`loaders.crf.usdm.soa.SoA`
+        :param refs: builds the events' ``implements`` references to USDM
+        """
         self.soa = soa
+        self.refs = refs or R.Refs()
         self.unbound: list[str] = []
 
     def build(self, form_oid_by_activity: dict[str, str]) -> list[dict[str, Any]]:
@@ -68,11 +77,11 @@ class StudyEventBuilder:
             event["description"] = encounter.description
         if encounter.epoch_name:
             event["category"] = encounter.epoch_name
-        if encounter.timing:
-            occurrence: dict[str, Any] = {"timing": encounter.timing}
-            if encounter.instance_id:
-                occurrence["event"] = encounter.instance_id
-            event["occurrence"] = occurrence
+        timing = timing_text(encounter.timing)
+        if timing:
+            event["aliases"] = [{"context": "timing", "name": timing}]
+        R.add(event, self.refs.usdm(encounter.id, encounter.label or encounter.name),
+              self.refs.usdm(encounter.instance_id, "timing") if timing else None)
         if encounter.type_code:
             event["coding"] = [{
                 "code": encounter.type_code,
@@ -80,3 +89,13 @@ class StudyEventBuilder:
                 "decode": encounter.type_decode or "Visit",
             }]
         return event
+
+
+def timing_text(timing: dict[str, Any] | None) -> str | None:
+    """A USDM timing as alias text: type, value and label (``Fixed P0D (Day 1)``)."""
+    if not timing or not timing.get("value"):
+        return None
+    parts = [timing.get("type") or "", timing.get("value") or ""]
+    if timing.get("label"):
+        parts.append(f"({timing['label']})")
+    return " ".join(p for p in parts if p)

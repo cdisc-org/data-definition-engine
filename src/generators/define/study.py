@@ -14,6 +14,8 @@ class Study(define_object.DefineObject):
             self.lang = template["language"]
         # The DDS schema names this slot annotatedCRFs; older files wrote the singular.
         acrf_list = template.get("annotatedCRFs") or template.get("annotatedCRF") or []
+        if isinstance(acrf_list, dict):     # the Define-XML profile's single reference
+            acrf_list = [acrf_list]
         if acrf_list:
             self.acrf = acrf_list[0].get("leafID", None)
         define_objects["Study"] = self._create_study_object(template)

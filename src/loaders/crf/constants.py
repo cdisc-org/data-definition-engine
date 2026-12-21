@@ -25,8 +25,10 @@ ACRF_LEAF_ID = "LF.acrf"
 # the PDF crfpdf renders from the CRF; Define-XML def:DocumentRef page references point into it
 ACRF_HREF = "acrf.pdf"
 
+# The root conformance claims of a combined DDS: the CRF profile and the Define-XML SDTM profile
+# (it replaces the parent define-xml/1.0 claim written before).
 CRF_PROFILE_URI = "https://cdisc.org/dds/profiles/crf/1.0"
-DEFINE_PROFILE_URI = "https://cdisc.org/dds/profiles/define-xml/1.0"
+DEFINE_PROFILE_URI = "https://cdisc.org/dds/profiles/define-xml/sdtm/1.0"
 
 # --- CDISC Library ----------------------------------------------------------------
 CDISC_ORG_SYSTEM = "http://www.cdisc.org"

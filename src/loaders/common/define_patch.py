@@ -97,8 +97,9 @@ def leaf_ids(dds: dict[str, Any]) -> set[str]:
     ids = {r["leafID"] for r in dds.get("resources") or [] if isinstance(r, dict) and r.get("leafID")}
     ids |= {d.get("ID") or d.get("id") or d.get("leafID") for d in dds.get("documents") or []
             if isinstance(d, dict)}
-    for key in ("annotatedCRFs", "annotatedCRF"):
-        ids |= {a.get("leafID") or ACRF_LEAF for a in dds.get(key) or [] if isinstance(a, dict)}
+    acrf = dds_io.annotated_crf(dds)
+    if acrf is not None:
+        ids.add(acrf.get("leafID") or ACRF_LEAF)
     ids.discard(None)
     return ids
 
@@ -315,7 +316,9 @@ def collect_remaining(dds: dict[str, Any]) -> Answers:
         data_type = item.get("dataType")
         if is_placeholder(item.get("length")) and (data_type in LENGTH_TYPES or is_placeholder(data_type)):
             fields["length"] = None
-        if "significantDigits" in item and item["significantDigits"] is None:
+        # the Define loader writes significantDigits null on a float item it has no value for, and
+        # the saved file leaves the null key out, so a float item without one is open too
+        if ("significantDigits" in item or data_type == "float") and item.get("significantDigits") is None:
             fields["significantDigits"] = None
         if origin_open(item.get("origin")):
             fields["origin"] = [{"type": o.get("type") or PLACEHOLDER, "source": o.get("source") or PLACEHOLDER}

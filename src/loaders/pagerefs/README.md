@@ -73,6 +73,16 @@ A `pin` is `crf` (accept the CRF origin), `stageA` (keep the Define loader's), `
 (acknowledged), or `{type, source}` (that origin, with the CRF pages when the CRF gives the
 same type and source). Unanswered pins are open items; answers survive regeneration.
 
+## Provenance
+
+Each run declares what it read and records itself in the DDS (traceability W5): the pagerefs
+file (`IN.PAGEREFS`, its version the file's `schema_version`), the ODM CRF it describes
+(`IN.CRF.ODM`) and, when it exists, the answered `origin-review.yaml` (`IN.REVIEW.ORIGIN`),
+each with its checksum; a `generation` activity `GEN.DDE.PAGEREFS` informed by the CRF loader's
+run; and `generatedBy: [GEN.DDE.PAGEREFS]` on every item whose origin it wrote. The annotated
+CRF is one reference (`annotatedCRFs`, with an OID) and every origin document reference gets an
+OID when the DDS is saved. `--validate` checks the CRF profile's view of the combined DDS.
+
 ## Tests
 
 ```bash

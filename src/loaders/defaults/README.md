@@ -120,6 +120,15 @@ Generated on every run; nothing in it needs an answer.
 CRF defaults reach `dds-defaults.json` but not `crf-2.0.xml` or `acrf.pdf`, which stages C and D
 rendered earlier.
 
+## Provenance
+
+Each run declares the defaults dictionaries it read (`IN.DEFAULTS.1`, `IN.DEFAULTS.2`, ... in
+the order given, each named by its file's `name`, versioned by the start of its checksum) and,
+when it exists, the define patch (`IN.PATCH.DEFINE`). It records a `generation` activity
+`GEN.DDE.DEFAULTS` informed by the run before it, and stamps every element it filled with
+`generatedBy: [GEN.DDE.DEFAULTS]`. `--validate` checks the CRF profile's view of the combined
+DDS.
+
 ## Tests
 
 ```bash

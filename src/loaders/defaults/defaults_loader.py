@@ -45,7 +45,7 @@ _SRC = Path(__file__).resolve().parents[2]
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from loaders.common import dds_io, define_patch  # noqa: E402
+from loaders.common import dds_io, define_patch, provenance  # noqa: E402
 from loaders.common.patch import PLACEHOLDER, is_placeholder  # noqa: E402
 from loaders.defaults.dictionary import Dictionary, DictionaryError, Entry  # noqa: E402
 from loaders.defaults.report import Report, source  # noqa: E402
@@ -78,6 +78,10 @@ class DefaultsLoader:
             raise DefaultsError(str(exc)) from exc
         except define_patch.PatchError as exc:
             raise DefaultsError(f"{patch_file}: {exc}") from exc
+        self.started = provenance.now()
+        self.defaults_files = [str(d) for d in (defaults or [DEFAULT_DICTIONARY])]
+        #: the objects this run filled a value of (stamped with its activity)
+        self.changed: list[dict[str, Any]] = []
         try:
             self.dictionary = Dictionary.load(defaults or [DEFAULT_DICTIONARY])
         except DictionaryError as exc:
@@ -88,9 +92,12 @@ class DefaultsLoader:
 
     # -- the fill ---------------------------------------------------------------
     def process(self) -> dict[str, Any]:
+        by_oid = provenance.elements_by_oid(self.dds)
         for oid, fields in define_patch.apply_answers(self.dds, self.answers).items():
             for field in fields:
                 self.report.fill(oid, field, "answer")
+            if oid in by_oid:
+                self.changed.append(by_oid[oid])
         for group in define_patch.tabulation_groups(self.dds):
             self._fill("itemGroups", group, group.get("domain") or group.get("name"))
         for _, (dataset, _, item, _) in dds_io.define_items(self.dds).items():
@@ -113,13 +120,18 @@ class DefaultsLoader:
         candidates = self.dictionary.candidates(section, obj.get("name"), domain)
         oid = obj.get("OID") or obj.get("name")
         decided: set[str] = set()
+        filled = False
         for entry in candidates:
             conflict = self._conflict(section, obj, entry, oid)
             for field, value in entry.values.items():
                 if field in decided or (conflict and field in TYPE_DEPENDENT):
                     continue
-                if self._apply(obj, field, value, entry, oid) is not None:
+                result = self._apply(obj, field, value, entry, oid)
+                if result is not None:
                     decided.add(field)
+                    filled = filled or result
+        if filled:
+            self.changed.append(obj)
 
     def _conflict(self, section: str, obj: dict[str, Any], entry: Entry, oid: str) -> bool:
         if section not in ("items", "crfItems") or "dataType" not in entry.values:
@@ -207,7 +219,17 @@ class DefaultsLoader:
                 "noPages": len(self.report.no_pages),
                 "CRF placeholders": sum(len(v) for v in self.remaining_crf().values())}
 
+    def record_provenance(self) -> None:
+        """Record the run: the defaults dictionaries and the define patch are its inputs, and
+        each object it filled is stamped (DDS traceability W5)."""
+        provenance.record_run(
+            self.dds, provenance.GEN_DEFAULTS, "defaults loader",
+            provenance.library_file_inputs("IN.DEFAULTS", self.defaults_files, "Sponsor Metadata")
+            + [provenance.patch_input("IN.PATCH.DEFINE", self.patch_file, "Define patch (sponsor answers)")],
+            self.started, self.changed)
+
     def save(self) -> None:
+        self.record_provenance()
         dds_io.save_dds(self.dds, self.dds_out, self.wrapped)
 
     def write_patch(self, path: str) -> None:
@@ -288,10 +310,11 @@ def main() -> None:
         print(f"✅ defaults report written to {args.report}")
     print(loader.summary())
     if args.validate:
-        from loaders.common.profiles import validate_against_profile
+        from loaders.common.profiles import crf_view, validate_against_profile
         schema = (Path(__file__).resolve().parents[3] / "schemas" / "dds" / "profiles" / "crf"
                   / "crf.schema.json") if args.validate == "default" else Path(args.validate)
-        errors = validate_against_profile(loader.dds, str(schema))
+        # the CRF profile's view of the combined instance (strip-and-validate)
+        errors = validate_against_profile(crf_view(provenance.strip_nulls(loader.dds)), str(schema))
         for error in errors[:20]:
             print(f"  ✗ {error}")
         if errors:

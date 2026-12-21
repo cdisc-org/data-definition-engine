@@ -246,8 +246,10 @@ class TestAnswers:
     def test_count_open(self, files):
         loader = _run(files)
         # lengths of LBORNRLO, LBORRES, SE.ETCD, TA.ARM and TA.EPOCH; TA's keySequence; one CL.X term
-        # (codedValue and decode), counted as the pipeline counts the written file
-        assert loader.open_items()["define patch values"] == define_patch.count_open(loader.remaining) == 8
+        # (codedValue and decode); the significantDigits of the float LBORRES.ALT, which no entry
+        # sets (a float item is open without one, now that a null is left out rather than
+        # written); counted as the pipeline counts the written file
+        assert loader.open_items()["define patch values"] == define_patch.count_open(loader.remaining) == 9
 
     def test_count_open_matches_the_pipeline(self, files, tmp_path):
         from pipeline.run_pipeline import _count_open

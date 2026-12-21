@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...common import provenance
 from ...common.where_clauses import admits, item_where  # noqa: F401 (admits is re-exported)
 
 # mapping codes recorded in crfSdtmTarget.mapping and emitted as Alias SDTMMappingType
@@ -88,7 +89,12 @@ class Link:
     basis: str                       # "dss" | "whereClause" | "variable" | the review reason
 
     def as_dict(self) -> dict[str, str]:
-        return {"dataset": self.dataset, "variable": self.variable, "item": self.item}
+        """The ``crfSdtmTarget.links`` entry. A target not linked to a Define item has no ``item``
+        key, rather than ``item: null`` (traceability W0)."""
+        link = {"dataset": self.dataset, "variable": self.variable}
+        if self.item:
+            link["item"] = self.item
+        return link
 
 
 @dataclass
@@ -251,8 +257,9 @@ class DefineIndex:
                     self.value_lists.setdefault((dataset, item["name"]), []).append(
                         ValueLevelItem(item["OID"],
                                        item_where(item.get("applicableWhen"), where_clauses, conditions),
-                                       tuple(c.get("code") for c in item.get("coding") or []
-                                             if isinstance(c, dict) and c.get("code"))))
+                                       tuple(provenance.dss_ids(item)
+                                             or [c.get("code") for c in item.get("coding") or []
+                                                 if isinstance(c, dict) and c.get("code")])))
         self._decodes = _testcd_decodes(dds, items_by_oid)
 
     def has_dataset(self, dataset: str | None) -> bool:

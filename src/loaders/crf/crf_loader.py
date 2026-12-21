@@ -33,22 +33,23 @@ _SRC = Path(__file__).resolve().parents[2]
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from loaders.common import dds_io, usdm_bc, usdm_study  # noqa: E402
+from loaders.common import dds_io, provenance, usdm_bc, usdm_study  # noqa: E402
 from loaders.common.library_cache import (DEFAULT_CACHE_DIR,  # noqa: E402
                                           CachingLibraryClient)
-from loaders.common.profiles import (profile_extension_slots,  # noqa: E402
-                                     strip_extensions, validate_against_profile,
+from loaders.common.provenance import Retrievals  # noqa: E402
+from loaders.common.profiles import (crf_view, validate_against_profile,  # noqa: E402
                                      write_validation_excel)
 from loaders.crf import patch as crf_patch  # noqa: E402
 from loaders.crf.builders.codelists import CodeListBuilder  # noqa: E402
 from loaders.crf.builders.forms import FormBuilder  # noqa: E402
 from loaders.crf.builders.items import ItemBuilder  # noqa: E402
+from loaders.crf.builders.refs import Refs  # noqa: E402
 from loaders.crf.builders.sdtm_links import DefineIndex  # noqa: E402
 from loaders.crf.builders.study_events import StudyEventBuilder  # noqa: E402
 from loaders.crf.constants import (ACRF_HREF, ACRF_LEAF_ID, CRF_PROFILE_URI,  # noqa: E402
                                    DEFAULT_CDASHIG_VERSION,
                                    DEFAULT_IMPLEMENTATION_OPTION, DEFINE_PROFILE_URI,
-                                   PLACEHOLDER, STD_CDASHCT_OID)
+                                   PLACEHOLDER, STD_CDASHCT_OID, STD_CDASHIG_OID)
 from loaders.crf.sources.cdash_ct import CdashCtSource  # noqa: E402
 from loaders.crf.sources.cdashig import CdashigSource  # noqa: E402
 from loaders.crf.sources.crf_specializations import open_source  # noqa: E402
@@ -59,7 +60,6 @@ logger = logging.getLogger("crf_loader")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 REPO_ROOT = _SRC.parent
 DEFAULT_CRF_SCHEMA = REPO_ROOT / "schemas" / "dds" / "profiles" / "crf" / "crf.schema.json"
-DEFAULT_CRF_PROFILE = REPO_ROOT / "schemas" / "dds" / "profiles" / "crf" / "profile.yaml"
 
 
 class CrfLoader:
@@ -74,7 +74,8 @@ class CrfLoader:
                  studyversion: int = 0, studydesign: int = 0,
                  timeline: str | None = None, include_uncovered: bool = False,
                  cache_dir: str = DEFAULT_CACHE_DIR, use_cache: bool = True,
-                 debug: bool = False) -> None:
+                 debug: bool = False, dds_version: str | None = None,
+                 href: str | None = None) -> None:
         if cdashct and not DATE_RE.match(cdashct):
             raise ValueError("cdashct must be in yyyy-mm-dd format")
         if sdtmct and not DATE_RE.match(sdtmct):
@@ -94,6 +95,12 @@ class CrfLoader:
         self.timeline = timeline
         self.include_uncovered = include_uncovered
         self.debug = debug
+        # metadata provenance (DDS traceability W5)
+        self.started = provenance.now()
+        self.dds_version = dds_version
+        self.href = href
+        self.applied_patches: list[str] = []
+        self.refs = Refs()
 
         self.dds, self.wrapped = dds_io.load_dds(dds_in)
         with open(usdm_file, "r", encoding="utf-8") as f:
@@ -140,12 +147,15 @@ class CrfLoader:
     def process(self) -> dict[str, Any]:
         """Run the full enrichment pipeline and return the combined DDS."""
         self._normalize_input()
+        self._declare_inputs()
         soa = self._read_soa()
         bcs = self._resolve_bcs()
         resolutions = self._select_groups(bcs)
         forms = self._build_forms(soa, bcs, resolutions)
         events = self._build_study_events(soa, forms)
         self._assemble(forms, events)
+        # recorded again by save(), after the refinement patch is applied
+        self.record_provenance()
         if self.debug:
             self._write_debug()
         return self.dds
@@ -175,8 +185,12 @@ class CrfLoader:
         return soa
 
     def _resolve_bcs(self) -> dict[str, dict[str, Any]]:
-        """Resolve every USDM Biomedical Concept to its ids and DDS concept OID."""
-        concept_oids = {c.get("OID") for c in self.dds.get("concepts") or []}
+        """Resolve every USDM Biomedical Concept to its ids and DDS concept OID.
+
+        The concept OID is ``CONC.<USDM id>`` whether or not the input DDS defines that concept:
+        the CRF profile requires every Concept group to name the concept it implements
+        (``implementsConcept``), and the model's root ``concepts`` holds references only.
+        """
         resolved: dict[str, dict[str, Any]] = {}
         for bc in usdm_bc.usdm_biomedical_concepts(self.usdm, self.studyversion):
             bc_id = bc.get("id")
@@ -186,11 +200,16 @@ class CrfLoader:
             resolved[bc_id] = {
                 "usdm_id": bc_id,
                 "name": bc.get("name") or bc_id,
+                # each field implements the property of its own concept it collects
+                "properties": [
+                    {"id": p.get("id"), "name": p.get("name"),
+                     "dec": ((p.get("code") or {}).get("standardCode") or {}).get("code")}
+                    for p in bc.get("properties") or [] if isinstance(p, dict) and p.get("id")],
                 "code": usdm_bc.usdm_bc_code(bc),
                 "sdtm_dss_ids": usdm_bc.usdm_specialization_ids(bc, "sdtm"),
                 "crf_spec_ids": usdm_bc.usdm_specialization_ids(bc, "crf"),
-                # Reuse the concept the Define loader already wrote; never re-fetch.
-                "concept_oid": concept_oid if concept_oid in concept_oids else None,
+                # the same OID as a concept the Define loader wrote; never re-fetched
+                "concept_oid": concept_oid,
             }
         self.debug_data["bc_resolution"] = resolved
         print(f"✅ biomedical concepts resolved — {len(resolved)}")
@@ -281,13 +300,13 @@ class CrfLoader:
             for item in dds_io.all_items(group)
             if item.get("OID")
         }
-        property_by_dec = self._property_index()
+        property_index = self._property_index()
 
         self.codelist_builder = CodeListBuilder(self.cdash_ct, self.cdashct or "")
         # Built before any CRF group is added, so it holds only the Define side.
         define_index = DefineIndex(self.dds)
         self.item_builder = ItemBuilder(self.cdashig, self.codelist_builder, sdtm_item_oids,
-                                        define_index)
+                                        define_index, self.refs)
         package_date = next(
             (g.package_date for g in self.spec_source.groups().values() if g.package_date), "")
         self.form_builder = FormBuilder(self.item_builder, package_date)
@@ -312,12 +331,14 @@ class CrfLoader:
                     "group": group,
                     "concept_oid": bc.get("concept_oid"),
                     "bc_name": bc.get("name"),
+                    "usdm_id": bc.get("usdm_id"),
+                    "properties": bc.get("properties") or [],
                 })
             if not resolutions:
                 logger.info("activity %s has no covered concepts - no form built",
                             activity.name)
                 continue
-            form = self.form_builder.build_form(activity, resolutions, property_by_dec)
+            form = self.form_builder.build_form(activity, resolutions, property_index)
             forms.append(form)
             self.form_oid_by_activity[activity.id] = form["OID"]
 
@@ -334,26 +355,33 @@ class CrfLoader:
         print(f"✅ forms built — {len(forms)} form(s), {self.report['concepts']} concept(s)")
         return forms
 
-    def _property_index(self) -> dict[str, str]:
-        """Map a DEC C-code to the conceptProperty OID the Define loader wrote."""
-        index: dict[str, str] = {}
+    def _property_index(self) -> dict[str, dict[str, str]]:
+        """Map each concept OID to its DEC C-code -> conceptProperty OID.
+
+        DEC codes are shared by many concepts (C82515 Collection Date Time is in 73 of them), so
+        a field looks its property up in its own concept only. A study-wide map, which the loader
+        used before, gave every result field systolic blood pressure's property.
+        """
+        index: dict[str, dict[str, str]] = {}
+        properties = {p.get("OID"): p for p in self.dds.get("conceptProperties") or []
+                      if isinstance(p, dict) and p.get("OID")}
         for concept in self.dds.get("concepts") or []:
+            if not isinstance(concept, dict) or not concept.get("OID"):
+                continue
+            by_dec = index.setdefault(concept["OID"], {})
             for prop in concept.get("properties") or []:
-                if not isinstance(prop, dict):
+                if isinstance(prop, str):           # a reference to a root conceptProperty
+                    prop = properties.get(prop) or {}
+                if not isinstance(prop, dict) or not prop.get("OID"):
                     continue
                 for coding in prop.get("coding") or []:
-                    code = coding.get("code")
-                    if code and code not in index and prop.get("OID"):
-                        index[code] = prop["OID"]
-        for prop in self.dds.get("conceptProperties") or []:
-            for coding in prop.get("coding") or []:
-                code = coding.get("code")
-                if code and code not in index and prop.get("OID"):
-                    index[code] = prop["OID"]
+                    code = coding.get("code") if isinstance(coding, dict) else None
+                    if code and code not in by_dec:
+                        by_dec[code] = prop["OID"]
         return index
 
     def _build_study_events(self, soa: Any, forms: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        builder = StudyEventBuilder(soa)
+        builder = StudyEventBuilder(soa, self.refs)
         events = builder.build(self.form_oid_by_activity)
         self.report["unboundEvents"] = builder.unbound
         print(f"✅ study events built — {len(events)} visit(s), "
@@ -370,22 +398,108 @@ class CrfLoader:
         )
         self.dds["studyEvents"] = events
 
-        acrfs = self.dds.setdefault("annotatedCRFs", [])
-        if not any(a.get("leafID") == ACRF_LEAF_ID for a in acrfs):
-            acrfs.append({"leafID": ACRF_LEAF_ID, "title": "Annotated CRF", "href": ACRF_HREF})
+        # the Define-XML profile holds the annotated CRF as one reference, with an OID
+        acrf = dds_io.annotated_crf(self.dds)
+        if acrf is None or acrf.get("leafID") != ACRF_LEAF_ID:
+            acrf = {"leafID": ACRF_LEAF_ID, "title": "Annotated CRF", "href": ACRF_HREF}
+        dds_io.set_annotated_crf(self.dds, acrf)
 
-        profiles = self.dds.setdefault("profile", [])
-        for uri in (DEFINE_PROFILE_URI, CRF_PROFILE_URI):
-            if uri not in profiles:
-                profiles.append(uri)
+        # one conformance claim per lifecycle stage the instance holds
+        provenance.set_claims(self.dds, DEFINE_PROFILE_URI, CRF_PROFILE_URI)
+        # the Define loader stamps creationDateTime; it is kept, because the pagerefs loader
+        # matches the instance to its aCRF by it, and set only when the input has none
+        if not self.dds.get("creationDateTime"):
+            self.dds["creationDateTime"] = self.started
 
         self.report["items"] = len(self.item_builder.items)
         self.report["codeLists"] = len(code_lists)
         print(f"✅ DDS assembled — {self.report['items']} CRF item(s), "
               f"{len(code_lists)} CRF codelist(s)")
 
+    # -- provenance -----------------------------------------------------------
+    def _declare_inputs(self) -> None:
+        """Declare what this run reads, before anything is built, so each ``implements``
+        reference can name a declared input. :meth:`record_provenance` declares them again at
+        the end, with the retrieval times."""
+        usdm = provenance.usdm_input(self.usdm_file, self.usdm, self.dds.get("studyName"))
+        existing = next((i for i in self.dds.get("inputs") or []
+                         if isinstance(i, dict) and i.get("OID") == provenance.IN_USDM), None)
+        if existing and existing.get("checksum") and existing["checksum"] != usdm["checksum"]:
+            # the Define loader read a different USDM file: keep its record, declare this one too
+            logger.warning("the USDM file differs from the one the Define loader read (%s)",
+                           existing.get("href"))
+            usdm["OID"] = f"{provenance.IN_USDM}.CRF"
+        self.usdm_oid = usdm["OID"]
+        provenance.add_input(self.dds, usdm)
+        if self.crf_spec_file and Path(self.crf_spec_file).is_file():
+            package = next((g.package_date for g in self.spec_source.groups().values()
+                            if g.package_date), None)
+            provenance.add_input(self.dds, provenance.file_input(
+                provenance.IN_CRF_SPEC, self.crf_spec_file, "CDISC CRF specializations",
+                "CRF Specialization", package))
+        provenance.add_input(self.dds, self._library_input(
+            provenance.IN_CDASHIG, "CDASHIG", self.cdashig_version,
+            f"/mdr/cdashig/{self.cdashig_version.replace('.', '-')}"))
+        if self.cdashct:
+            provenance.add_input(self.dds, self._library_input(
+                provenance.IN_CDASHCT, "CDISC/NCI CDASH Controlled Terminology", self.cdashct,
+                f"/mdr/ct/packages/cdashct-{self.cdashct}", "Controlled Terminology"))
+        usdm_href = next(i["href"] for i in self.dds["inputs"] if i.get("OID") == self.usdm_oid)
+        standards = {s.get("OID") for s in self.dds.get("standards") or []} | {STD_CDASHIG_OID}
+        self.refs.usdm_href = usdm_href
+        self.refs.usdm_oid = self.usdm_oid
+        self.refs.inputs = provenance.input_oids(self.dds)
+        self.refs.standards = standards
+
+    def _library_input(self, oid: str, name: str, version: str, path: str,
+                       type_: str = "CDISC Library") -> dict[str, Any]:
+        # The CDASH inputs name no standard: the combined instance also claims the Define-XML SDTM
+        # profile, whose view keeps the inputs and allows no CDASH standard.
+        retrieved = self._retrievals().earliest(path)
+        return provenance.library_input(oid, name, version, path, retrieved, type_=type_)
+
+    def _retrievals(self) -> Retrievals:
+        """When the CDISC Library responses this run used were retrieved (the caching client
+        records it; any other client records nothing)."""
+        retrievals = getattr(self.client, "retrievals", None)
+        return retrievals if isinstance(retrievals, Retrievals) else Retrievals()
+
+    def record_provenance(self) -> None:
+        """Record the run's claims and identity, inputs and generation activity, and stamp the
+        elements it built with ``generatedBy`` (DDS traceability W5)."""
+        provenance.set_identity(self.dds, self.dds_version, self.href or Path(self.dds_out).name)
+        provenance.set_claims(self.dds, DEFINE_PROFILE_URI, CRF_PROFILE_URI)
+        self._declare_inputs()
+        used = [self.usdm_oid, provenance.IN_CRF_SPEC, provenance.IN_CDASHIG, provenance.IN_CDASHCT]
+        sdtmct_retrieved = self._retrievals().earliest("/mdr/ct/packages/sdtmct-")
+        if sdtmct_retrieved and self.sdtmct:
+            # CDASH CT falls back to the SDTM CT package for codelists CDASH CT lacks
+            if provenance.IN_SDTMCT not in provenance.input_oids(self.dds):
+                provenance.add_input(self.dds, provenance.library_input(
+                    provenance.IN_SDTMCT, "CDISC/NCI SDTM Controlled Terminology", self.sdtmct,
+                    f"/mdr/ct/packages/sdtmct-{self.sdtmct}", sdtmct_retrieved,
+                    standard="STD.SDTMCT", type_="Controlled Terminology"))
+            used.append(provenance.IN_SDTMCT)
+        for i, patch in enumerate(self.applied_patches, start=1):
+            oid = "IN.PATCH.CRF" if i == 1 else f"IN.PATCH.CRF.{i}"
+            provenance.add_input(self.dds, provenance.file_input(
+                oid, patch, "CRF refinement (sponsor answers)", "Sponsor Metadata"))
+            used.append(oid)
+        provenance.add_activity(self.dds, provenance.activity(
+            provenance.GEN_CRF, "CRF loader (crf_loader.py)", used, self.started, CRF_PROFILE_URI))
+        crf_groups = [g for g in self.dds.get("itemGroups") or []
+                      if g.get("type") in dds_io.CRF_GROUP_TYPES]
+        crf_codelists = {c.get("OID") for c in self.codelist_builder.as_list()} \
+            if hasattr(self, "codelist_builder") else set()
+        for element in (list(provenance.walk_groups(crf_groups))
+                        + [i for _, i in provenance.walk_items(crf_groups)]
+                        + [c for c in self.dds.get("codeLists") or [] if c.get("OID") in crf_codelists]
+                        + list(self.dds.get("studyEvents") or [])):
+            provenance.stamp(element, provenance.GEN_CRF)
+
     # -- outputs --------------------------------------------------------------
     def save(self) -> None:
+        self.record_provenance()
         dds_io.save_dds(self.dds, self.dds_out, self.wrapped)
         print(f"✅ combined DDS written to {self.dds_out}")
 
@@ -410,13 +524,14 @@ class CrfLoader:
         print(f"✅ refinement file written to {path}")
 
     def apply_patch(self, path: str) -> None:
+        self.applied_patches.append(path)
         changes = crf_patch.apply_patch_file(path, self.dds)
         print(f"✅ refinement applied — {len(changes)} change(s)")
 
     def validate(self, schema: str, report: str | None = None) -> bool:
-        """Validate the combined DDS against the CRF profile, and the stripped instance
-        against the Define profile when that schema is present."""
-        errors = validate_against_profile(self.dds, schema)
+        """Validate the combined DDS against the CRF profile: its CRF view, the part of the
+        instance the CRF profile owns (strip-and-validate; the profile's schema is closed)."""
+        errors = validate_against_profile(crf_view(provenance.strip_nulls(self.dds)), schema)
         for error in errors[:20]:
             print(f"  ✗ {error}")
         if len(errors) > 20:
@@ -499,6 +614,10 @@ def set_cmd_line_args() -> argparse.Namespace:
     parser.add_argument("--include_uncovered", action="store_true",
                         help="emit placeholder concepts for BCs with no CRF specialization")
     parser.add_argument("--debug", action="store_true", help="write debug_crf_*.json files")
+    parser.add_argument("--dds_version", help="the DDS instance's own version (default: the input's, "
+                                              "else 0.1.0)")
+    parser.add_argument("--href", help="where the DDS instance is published (default: the "
+                                       "--dds_out file name)")
     parser.add_argument("-l", "--log-level", default="INFO",
                         choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
                         help="logging level (default: INFO)")
@@ -540,6 +659,7 @@ def main() -> None:
             studyversion=args.studyversion, studydesign=args.studydesign,
             timeline=args.timeline, include_uncovered=args.include_uncovered,
             cache_dir=args.cache_dir, use_cache=not args.no_cache, debug=args.debug,
+            dds_version=args.dds_version, href=args.href,
         )
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

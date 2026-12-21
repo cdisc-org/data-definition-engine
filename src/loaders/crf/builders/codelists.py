@@ -21,7 +21,7 @@ import logging
 from typing import Any
 
 from ..constants import (CDASH_CODELIST_OID_PREFIX, CDISC_ORG_SYSTEM,
-                         CRF_CODELIST_OID_PREFIX, generate_oid)
+                         CRF_CODELIST_OID_PREFIX, STD_CDASHCT_OID, generate_oid)
 from ..sources.crf_specializations import CrfGroup, CrfItem
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,8 @@ class CodeListBuilder:
         self.cdash_ct = cdash_ct
         self.ct_version = ct_version
         self.code_lists: dict[str, dict[str, Any]] = {}
+        #: OIDs of code lists written without terms
+        self.empty: list[str] = []
 
     def codelist_for(self, item: CrfItem, group: CrfGroup) -> str | None:
         """Ensure a CodeList exists for an item and return its OID (or ``None``)."""
@@ -56,12 +58,17 @@ class CodeListBuilder:
                 or item.codelist_submission_value or c_code)
         terms = payload.get("terms") or []
 
+        # the CT package the list came from: it keeps the CDASH CT standard out of the Define
+        # view of a combined instance (the Define-XML profile allows no CDASH standard)
+        standard = "STD.SDTMCT" if c_code in getattr(self.cdash_ct, "from_sdtm", set()) else STD_CDASHCT_OID
         if full_oid not in self.code_lists:
             self.code_lists[full_oid] = self._make(
                 full_oid, name, c_code,
                 [self._term(t.get("submissionValue"), t.get("preferredTerm"), t.get("conceptId"))
                  for t in terms if t.get("submissionValue")],
             )
+            if payload:
+                self.code_lists[full_oid]["standard"] = standard
 
         if not item.value_list:
             return full_oid
@@ -80,6 +87,8 @@ class CodeListBuilder:
                  for v in item.value_list],
             )
             subset["wasDerivedFrom"] = full_oid
+            if payload:
+                subset["standard"] = standard
             self.code_lists[subset_oid] = subset
         return subset_oid
 
@@ -100,8 +109,14 @@ class CodeListBuilder:
     # -- helpers --------------------------------------------------------------
     def _make(self, oid: str, name: str, c_code: str | None,
               terms: list[dict[str, Any]]) -> dict[str, Any]:
-        codelist: dict[str, Any] = {"OID": oid, "name": name, "dataType": "text",
-                                    "codeListItems": terms}
+        codelist: dict[str, Any] = {"OID": oid, "name": name, "dataType": "text"}
+        if terms:
+            codelist["codeListItems"] = terms
+        else:
+            # the model requires at least one item when codeListItems is present: an NCI list
+            # the CT package does not serve is written without it, and reported
+            logger.warning("code list %s has no terms (%s not in the CT package?)", oid, c_code)
+            self.empty.append(oid)
         if c_code:
             coding = {"code": c_code, "codeSystem": CDISC_ORG_SYSTEM}
             if self.ct_version:
@@ -115,7 +130,8 @@ class CodeListBuilder:
         term: dict[str, Any] = {"codedValue": coded_value,
                                 "decode": decode or coded_value}
         if concept_id:
-            term["coding"] = [{"code": concept_id, "codeSystem": CDISC_ORG_SYSTEM}]
+            # the model has one Coding per code list item (CodeListItem.coding is single-valued)
+            term["coding"] = {"code": concept_id, "codeSystem": CDISC_ORG_SYSTEM}
         return term
 
     def as_list(self) -> list[dict[str, Any]]:

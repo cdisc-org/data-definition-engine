@@ -12,7 +12,8 @@ from generators.crf.constants import (ACRF_HREF, ACRF_LEAF_ID, CODELIST_DATATYPE
                                       DATATYPE_TO_ODM, DEFAULT_ORIGINATOR,
                                       DEFAULT_SOURCE_SYSTEM, NS_URI, ODM20_CONTEXT,
                                       ODM20_STANDARD_NAMES, STANDARD_STATUS)
-from generators.crf.targets.base import (OdmTarget, as_list, require_unique_alias_contexts,
+from generators.crf.targets.base import (OdmTarget, as_list, crf_specialization_ref, event_timing,
+                                         require_unique_alias_contexts,
                                          sdtm_item_oids)
 
 logger = logging.getLogger(__name__)
@@ -270,9 +271,9 @@ class Odm20Target(OdmTarget):
                 Mandatory="Yes" if self.form_mandatory(form_oid) else "No"))
         for coding in as_list(event.get("coding")):
             sed.Coding.append(self._coding(coding))
-        timing = (event.get("occurrence") or {}).get("timing") or {}
-        if timing.get("value"):
-            sed.Alias.append(self.alias("timing", _timing_text(timing)))
+        timing = event_timing(event)
+        if timing:
+            sed.Alias.append(self.alias("timing", timing))
         if event.get("crfEncounterRef"):
             sed.Alias.append(self.alias("USDM", event["crfEncounterRef"]))
         return sed
@@ -357,15 +358,11 @@ class Odm20Target(OdmTarget):
         if group.get("crfSectionInstructions"):
             obj.Alias.append(self.alias("completionInstructions",
                                         group["crfSectionInstructions"]))
-        if group.get("crfSpecializationRef"):
-            obj.Alias.append(self.alias("CRFSpecialization", group["crfSpecializationRef"]))
+        specialization = crf_specialization_ref(group)
+        if specialization:
+            obj.Alias.append(self.alias("CRFSpecialization", specialization))
 
 
-def _timing_text(timing: dict[str, Any]) -> str:
-    parts = [timing.get("type") or "", timing.get("value") or ""]
-    if timing.get("label"):
-        parts.append(f"({timing['label']})")
-    return " ".join(p for p in parts if p)
 
 
 def _odmlib_version() -> str:
