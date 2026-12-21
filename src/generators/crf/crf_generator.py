@@ -102,6 +102,8 @@ class CrfGenerator:
             value = template.get(section)
             if section == "annotatedCRFs" and value is None:
                 value = template.get("annotatedCRF")  # legacy singular key
+            if section == "annotatedCRFs" and isinstance(value, dict):
+                value = [value]                       # the Define-XML profile's single reference
             if not isinstance(value, list):
                 continue
             logger.info("processing %s", section)

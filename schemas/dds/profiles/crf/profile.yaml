@@ -1,19 +1,20 @@
 id: https://cdisc.org/dds/profiles/crf
 name: dds-profile-crf
-title: DDS CRF Profile
+title: DDS Profile - CRF Generation
 description: >-
-  Differential profile of the Data Definition Specification for generating ODM v1.3.2 and
-  ODM v2.0 case report forms (blank and SDTM-annotated) from a DDS instance.
+  Constrains DDS to the content required to generate ODM v1.3.2 and ODM v2.0 case report
+  forms, blank and SDTM-annotated, from a DDS instance. Authored in the CDISC 360i Data
+  Definition Engine (DDE) and brought upstream with the CRF base-model additions (PR-DDS-1).
+version: 1.0.0
 license: MIT
-version: 0.1.0
 
 prefixes:
-  dds: https://cdisc.org/dds/
-  ddsp: https://cdisc.org/dds/profiles/crf/
+  dds: https://cdisc.org/dds
+  ddspc: https://cdisc.org/dds/profiles/crf/
   linkml: https://w3id.org/linkml/
-  odm: http://www.cdisc.org/ns/odm/v2.0/
   NCIT: http://purl.obolibrary.org/obo/NCIT_
-default_prefix: ddsp
+default_prefix: ddspc
+default_range: string
 
 imports:
   - linkml:types
@@ -21,230 +22,360 @@ imports:
 
 annotations:
   dds.profile.baseModel: https://cdisc.org/dds
-  dds.profile.baseVersion: "unversioned"
+  dds.profile.baseVersion: "1.0.0"
   dds.profile.status: draft
   dds.profile.useCase: >-
     Generation of ODM v1.3.2 and ODM v2.0 case report forms (blank and SDTM-annotated)
     from a DDS instance.
+  dds.profile.excludes: >-
+    DataStructureDefinition, Dataflow, Dataset, DataProduct, DataService, Distribution,
+    Analysis, Display, Dictionary
 
-# ---------------------------------------------------------------------------------
-# STATUS - READ THIS BEFORE RUNNING dds_profile_snapshot.py
-# ---------------------------------------------------------------------------------
-# This differential is authored against dds.yaml PLUS the base-model additions listed as
-# PR-DDS-1 in CRF_GEN_PLAN.md section 3.1, which have NOT landed upstream yet. The
-# following slots and enum values it relies on do not exist in the current
-# DataExchange-DDS model/dds.yaml:
+# A CRF instance holds Form, Section and Concept item groups, the CRF items in them, the code
+# lists those items use, and the study events that schedule the forms. A tabulation DDS that
+# also holds SDTM datasets claims this profile and define-xml/sdtm, and is validated against
+# each by strip-and-validate (DDS Traceability specification, conformance).
 #
-#   IsODMItem.question, .prompt, .definition, .mappingInstructions, .unitsItem
-#   ItemGroup.repeating
-#   Alias class, Labelled.aliases widening
-#   ItemGroupType permissible value  Concept
-#   StandardName permissible value   CDASHIG
-#   StudyEvent class + MetaDataVersion.studyEvents, StudyEventType enum
-#
-# A profile may only TIGHTEN a base model, never add to it, so this file cannot be
-# snapshotted or used to generate a JSON Schema until PR-DDS-1 merges. It is committed
-# here as the authoring record and the thing to open upstream as a PR.
-#
-# What crf_loader.py --validate actually uses today is the hand-written, self-contained
-# crf.schema.json beside this file. See README.md.
-# ---------------------------------------------------------------------------------
+# Retired in favour of Governed.implements (traceability plan P3): the crfActivityRef (USDM
+# Activity id) and crfSpecializationRef (CDISC Library CRF specialization path) extensions.
+# A Form implements its USDM activity as a fragment of the declared USDM input's href; a
+# Concept group implements its Library CRF specialization and its COSMoS biomedical concept.
 
 classes:
 
   MetaDataVersion:
     slot_usage:
-      OID:            {required: true}
-      name:           {required: true}
-      studyOID:       {required: true}
-      studyName:      {required: true}
-      protocolName:   {required: true}    # ODM 2.0 Study/@ProtocolName is required
-      itemGroups:     {required: true, minimum_cardinality: 1}
-      standards:      {required: true, minimum_cardinality: 1}
-      # The SDMX-derived analysis subtree is out of scope for a CRF.
-      analyses:       {maximum_cardinality: 0}
-      dataProducts:   {maximum_cardinality: 0}
-      displays:       {maximum_cardinality: 0}
-      dictionaries:   {maximum_cardinality: 0}
+      OID:
+        required: true
+      name:
+        required: true
+      studyOID:
+        required: true
+      studyName:
+        required: true
+      protocolName:                   # ODM v2.0 Study/@ProtocolName is required
+        required: true
+      itemGroups:
+        required: true
+        minimum_cardinality: 1
+      standards:
+        required: true
+        minimum_cardinality: 1
+      profile:                        # root conformance claim (traceability P3)
+        required: true
+        minimum_cardinality: 1
+        pattern: "^https://cdisc\\.org/dds/profiles/crf/\\d+\\.\\d+$"
+      inputs:                         # metadata provenance
+        required: true
+        minimum_cardinality: 1
+      generation:                     # metadata provenance
+        required: true
+        minimum_cardinality: 1
+      analyses:                       # the analysis and SDMX subtrees are out of scope
+        maximum_cardinality: 0
+      dataProducts:
+        maximum_cardinality: 0
+      displays:
+        maximum_cardinality: 0
+      dictionaries:
+        maximum_cardinality: 0
+
+  Labelled:
+    slot_usage:
+      aliases:                        # contextual aliases only (ODM Alias)
+        range: Alias
+
+  Governed:
+    slot_usage:
+      wasDerivedFrom:                 # same narrowing as define-xml, so a combined instance meets both
+        any_of:
+          - range: Item
+          - range: ItemGroup
+          - range: CodeList
 
   ItemGroup:
     slot_usage:
-      OID:        {required: true, pattern: '^IG\.(FORM|SEC|CON)\..+'}
-      name:       {required: true}
-      type:       {required: true, range: CrfItemGroupType}
-      repeating:  {required: true}
-      mandatory:  {required: true}
+      OID:
+        required: true
+        pattern: "^IG\\.(FORM|SEC|CON)\\..+"
+      name:
+        required: true
+      type:
+        required: true
+        range: CrfItemGroupType
+      repeating:
+        required: true
+      mandatory:
+        required: true
     rules:
-      - preconditions: {slot_conditions: {type: {equals_string: Form}}}
-        postconditions: {slot_conditions: {slices: {minimum_cardinality: 1}}}
-        description: A Form must contain at least one Section.
-      - preconditions: {slot_conditions: {type: {equals_string: Concept}}}
+      - description: A Form must contain at least one Section.
+        preconditions:
+          slot_conditions:
+            type:
+              equals_string: Form
         postconditions:
           slot_conditions:
-            items: {minimum_cardinality: 1}
-            implementsConcept: {required: true}
-        description: A Concept group must carry items and name the concept it collects.
+            slices:
+              required: true
+              minimum_cardinality: 1
+      - description: A Concept group must carry items and name the concept it collects.
+        preconditions:
+          slot_conditions:
+            type:
+              equals_string: Concept
+        postconditions:
+          slot_conditions:
+            items:
+              required: true
+              minimum_cardinality: 1
+            implementsConcept:
+              required: true
     attributes:
-      crfSpecializationRef:
-        description: Href of the CRF Specialization this Concept group implements.
-        range: string
-        slot_uri: ddsp:crfSpecializationRef
-        annotations: {dds.profile.extension: true}
       crfImplementationOption:
-        description: Whether the specialization is the Normalized or Denormalized variant.
+        description: Whether the CRF specialization is the Normalized or Denormalized variant.
         range: CrfImplementationOption
-        slot_uri: ddsp:crfImplementationOption
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfImplementationOption
+        annotations:
+          dds.profile.extension: true
       crfScenario:
         description: CDASHIG scenario the group implements, when it names one.
         range: string
-        slot_uri: ddsp:crfScenario
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfScenario
+        annotations:
+          dds.profile.extension: true
       crfSectionInstructions:
         description: >-
-          Completion instructions for a Section or Form. ODM has no ItemGroupDef-level
-          element for this, so both generators emit it as Alias Context=completionInstructions.
+          Completion instructions for a Section or Form. ODM has no ItemGroupDef-level element
+          for this, so generators emit it as an Alias with context completionInstructions.
         range: string
-        slot_uri: ddsp:crfSectionInstructions
-        annotations: {dds.profile.extension: true}
-      crfActivityRef:
-        description: USDM Activity id this Form was derived from.
-        range: string
-        slot_uri: ddsp:crfActivityRef
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfSectionInstructions
+        annotations:
+          dds.profile.extension: true
       crfRenderingHint:
-        description: Layout hint for the stylesheets; set only by the refinement file.
+        description: Layout hint for the stylesheets.
         range: CrfRenderingHint
-        slot_uri: ddsp:crfRenderingHint
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfRenderingHint
+        annotations:
+          dds.profile.extension: true
 
   Item:
     slot_usage:
-      OID:        {required: true, pattern: '^IT\.CRF\..+'}
-      name:       {required: true}
-      mandatory:  {required: true}
-      dataType:   {required: true, range: CrfDataType}
+      OID:
+        required: true
+        pattern: "^IT\\.CRF\\..+"
+      name:
+        required: true
+      mandatory:
+        required: true
+      dataType:
+        required: true
+        range: CrfDataType
     rules:
-      - postconditions:
+      - description: Every collected item must show the person completing the form a question or a prompt.
+        postconditions:
           any_of:
-            - slot_conditions: {question: {required: true}}
-            - slot_conditions: {prompt: {required: true}}
-        description: Every collected item must show the subject a question or a prompt.
+            - slot_conditions:
+                question:
+                  required: true
+            - slot_conditions:
+                prompt:
+                  required: true
     attributes:
       crfSelectionType:
         description: Single (radio) or Multiple (checkbox) selection.
         range: CrfSelectionType
-        slot_uri: ddsp:crfSelectionType
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfSelectionType
+        annotations:
+          dds.profile.extension: true
       crfDisplayHidden:
         description: >-
-          Item is retained for traceability but not rendered; the generator omits it
-          unless --include-hidden is given.
+          The item is kept for traceability but not rendered; generators omit it unless asked
+          to include hidden items.
         range: boolean
-        slot_uri: ddsp:crfDisplayHidden
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfDisplayHidden
+        annotations:
+          dds.profile.extension: true
       crfDerived:
-        description: Item is derived rather than collected; derivation text goes to cdiscNotes.
+        description: The item is derived rather than collected; the derivation text goes to cdiscNotes.
         range: boolean
-        slot_uri: ddsp:crfDerived
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfDerived
+        annotations:
+          dds.profile.extension: true
       crfPrepopulatedCoding:
         description: Coding of the pre-populated value behind preSpecifiedValue.
         range: Coding
-        slot_uri: ddsp:crfPrepopulatedCoding
-        annotations: {dds.profile.extension: true}
+        inlined: true
+        slot_uri: ddspc:crfPrepopulatedCoding
+        annotations:
+          dds.profile.extension: true
       crfSdtmTarget:
-        description: The SDTM annotation and target variables for the aCRF.
+        description: >-
+          The SDTM annotation and target variables of the item, for the aCRF. A rendering aid:
+          the authoritative lineage is the SDTM items' source items, which the DDS validator
+          checks against this target (rule LN-11).
         range: CrfSdtmTarget
-        slot_uri: ddsp:crfSdtmTarget
-        annotations: {dds.profile.extension: true}
+        inlined: true
+        slot_uri: ddspc:crfSdtmTarget
+        annotations:
+          dds.profile.extension: true
 
   Origin:
     slot_usage:
-      type:   {required: true, range: CrfOriginType}
-      source: {required: true}
+      type:
+        required: true
+        range: CrfOriginType
+      source:
+        required: true
 
   CodeList:
     slot_usage:
-      OID:           {required: true, pattern: '^CL\..+'}
-      codeListItems: {minimum_cardinality: 1}
+      OID:
+        required: true
+        pattern: "^CL\\..+"
+      codeListItems:
+        minimum_cardinality: 1
 
   StudyEvent:
     slot_usage:
-      OID:  {required: true, pattern: '^SE\..+'}
-      name: {required: true}
-      type: {required: true}
+      OID:
+        required: true
+        pattern: "^SE\\..+"
+      name:
+        required: true
     attributes:
       crfEncounterRef:
-        description: USDM Encounter id this StudyEvent was derived from.
+        description: USDM Encounter id this study event was derived from.
         range: string
-        slot_uri: ddsp:crfEncounterRef
-        annotations: {dds.profile.extension: true}
+        slot_uri: ddspc:crfEncounterRef
+        annotations:
+          dds.profile.extension: true
 
   Standard:
     slot_usage:
-      name:    {required: true}
-      version: {required: true}
+      name:
+        required: true
+      version:
+        required: true
 
   CrfSdtmTarget:
-    description: Where a collected item lands in SDTM.
-    annotations: {dds.profile.extension: true}
+    description: >-
+      Where a collected item lands in SDTM. In a tabulation DDS, which holds both the eCRF and
+      the SDTM datasets, items and links name SDTM item OIDs in the same instance. An eCRF
+      instance of its own keeps the annotation and the SDTM variable names but no SDTM item
+      OIDs, because an upstream instance never references a downstream one.
+    annotations:
+      dds.profile.extension: true
     attributes:
       annotation:
-        description: MSG-style annotation text, e.g. "VSORRES when VSTESTCD = SYSBP".
+        description: MSG-style annotation text, for example "VSORRES when VSTESTCD = SYSBP".
         range: string
       variables:
         description: SDTM variable names the item maps to.
         range: string
         multivalued: true
       items:
-        description: OIDs of the SDTM Items in this same DDS, when they exist.
+        description: OIDs of the SDTM items in the same instance, when they exist.
         range: string
         multivalued: true
+      links:
+        description: >-
+          The SDTM dataset, variable and item each target resolves to. The item is the
+          value-level item when the mapping is conditional.
+        range: CrfSdtmLink
+        multivalued: true
+        inlined: true
+        inlined_as_list: true
+      mapping:
+        description: How the collected value maps to its SDTM target.
+        range: CrfMappingType
+
+  CrfSdtmLink:
+    description: One SDTM target of a CRF item.
+    annotations:
+      dds.profile.extension: true
+    attributes:
+      dataset:
+        description: SDTM dataset name.
+        range: string
+        required: true
+      variable:
+        description: SDTM variable name.
+        range: string
+        required: true
+      item:
+        description: OID of the SDTM item in the same instance, when it exists.
+        range: string
 
   CrfRenderingHint:
     description: Presentation hints consumed by the CRF stylesheets.
-    annotations: {dds.profile.extension: true}
+    annotations:
+      dds.profile.extension: true
     attributes:
-      placement:        {range: string}
-      widget:           {range: string}
-      columns:          {range: integer}
-      abbreviatedLabel: {range: string}
+      placement:
+        range: string
+      widget:
+        range: string
+      columns:
+        range: integer
+      abbreviatedLabel:
+        range: string
 
 enums:
 
   CrfItemGroupType:
-    description: The ItemGroup types a CRF uses.
+    description: The item group types a CRF uses.
     permissible_values:
-      Form:
-      Section:
-      Concept:
+      Form: {}
+      Section: {}
+      Concept: {}
 
   CrfDataType:
     description: The data types a collected field may take.
     permissible_values:
-      text:
-      integer:
-      float:
-      date:
-      time:
-      datetime:
-      boolean:
+      text: {}
+      integer: {}
+      float: {}
+      date: {}
+      time: {}
+      datetime: {}
+      boolean: {}
 
   CrfOriginType:
     description: How a CRF item's value comes to be.
     permissible_values:
-      Collected:
-      Derived:
-      Assigned:
-      Protocol:
+      Collected: { meaning: NCIT:C170548 }
+      Derived: { meaning: NCIT:C170549 }
+      Assigned: { meaning: NCIT:C170547 }
+      Protocol: { meaning: NCIT:C170551 }
 
   CrfImplementationOption:
+    description: The variant of a CRF specialization.
+    annotations:
+      dds.profile.extension: true
     permissible_values:
-      Normalized:
-      Denormalized:
+      Normalized: {}
+      Denormalized: {}
 
   CrfSelectionType:
+    description: How many choices a selection field accepts.
+    annotations:
+      dds.profile.extension: true
     permissible_values:
-      Single:
-      Multiple:
+      Single: {}
+      Multiple: {}
+
+  CrfMappingType:
+    description: How a collected value maps to its SDTM target.
+    annotations:
+      dds.profile.extension: true
+    permissible_values:
+      direct:
+        description: The value maps directly to the target variable.
+      concatenated:
+        description: The value is combined with others, such as a date and a time, to form the target.
+      relative_timing:
+        description: The value populates a relative timing variable.
+      split:
+        description: The value is split across variables, such as numeric and non-numeric results.
+      not_submitted:
+        description: The value is collected but not submitted in SDTM.

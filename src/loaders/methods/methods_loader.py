@@ -40,7 +40,7 @@ _SRC = Path(__file__).resolve().parents[2]
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from loaders.common import dds_io, define_patch  # noqa: E402
+from loaders.common import dds_io, define_patch, provenance  # noqa: E402
 from loaders.common.define_patch import placeholder_oid  # noqa: E402,F401 (re-exported)
 from loaders.common.patch import PLACEHOLDER, is_placeholder  # noqa: E402
 from loaders.common.where_clauses import WhereIndex  # noqa: E402
@@ -79,6 +79,10 @@ class MethodsLoader:
             raise MethodsError(str(exc)) from exc
         except define_patch.PatchError as exc:
             raise MethodsError(f"{patch_file}: {exc}") from exc
+        self.started = provenance.now()
+        self.library_files = [str(f) for f in (libraries or [DEFAULT_LIBRARY])]
+        #: the items given a method and the methods made by this run (stamped with its activity)
+        self.changed: list[dict[str, Any]] = []
         try:
             self.library = Library.load(libraries or [DEFAULT_LIBRARY])
         except LibraryError as exc:
@@ -110,13 +114,16 @@ class MethodsLoader:
                 if method_oid not in defined:
                     defined[method_oid] = self.library.dds_method(method_oid)
                     methods.append(defined[method_oid])
+                    self.changed.append(defined[method_oid])
                 self.report.assign(oid, method_oid, assignment)
             else:
                 method_oid = placeholder_oid(oid)
                 if method_oid not in defined:
                     defined[method_oid] = placeholder_method(method_oid, variable)
                     methods.append(defined[method_oid])
+                    self.changed.append(defined[method_oid])
             item["method"] = method_oid
+            self.changed.append(item)
 
         answered = define_patch.apply_method_answers(self.dds, self.answers)
         self.report.answered = answered.applied
@@ -173,7 +180,17 @@ class MethodsLoader:
         return {"define patch values": define_patch.count_open(self.remaining, define_patch.CORE_SECTIONS),
                 "define patch methods": define_patch.count_open(self.remaining, define_patch.METHOD_SECTIONS)}
 
+    def record_provenance(self) -> None:
+        """Record the run: the method libraries and the define patch are its inputs, and each
+        item given a method and each method made is stamped (DDS traceability W5)."""
+        provenance.record_run(
+            self.dds, provenance.GEN_METHODS, "methods loader",
+            provenance.library_file_inputs("IN.METHODS", self.library_files, "Sponsor Metadata")
+            + [provenance.patch_input("IN.PATCH.DEFINE", self.patch_file, "Define patch (sponsor answers)")],
+            self.started, self.changed)
+
     def save(self) -> None:
+        self.record_provenance()
         dds_io.save_dds(self.dds, self.dds_out, self.wrapped)
 
     def write_patch(self, path: str) -> None:
@@ -243,10 +260,11 @@ def main() -> None:
         print(f"✅ methods report written to {args.report}")
     print(loader.summary())
     if args.validate:
-        from loaders.common.profiles import validate_against_profile
+        from loaders.common.profiles import crf_view, validate_against_profile
         schema = (Path(__file__).resolve().parents[3] / "schemas" / "dds" / "profiles" / "crf"
                   / "crf.schema.json") if args.validate == "default" else Path(args.validate)
-        errors = validate_against_profile(loader.dds, str(schema))
+        # the CRF profile's view of the combined instance (strip-and-validate)
+        errors = validate_against_profile(crf_view(provenance.strip_nulls(loader.dds)), str(schema))
         for error in errors[:20]:
             print(f"  ✗ {error}")
         if errors:

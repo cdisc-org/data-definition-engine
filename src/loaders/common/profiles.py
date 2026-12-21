@@ -1,9 +1,13 @@
 """Validate a DDS instance against a profile, and strip one profile's extensions.
 
-A combined Define-XML + CRF DDS instance carries the extension slots of *both* profiles.
-Each profile's JSON Schema is closed, so neither validates the combined instance directly.
-The rule (CRF_GEN_PLAN.md §3.4) is **strip-and-validate**: validate against each profile
-after removing the *other* profile's extension slots. There is no union profile.
+A combined Define-XML + CRF DDS instance carries the content and extension slots of *both*
+profiles. Each profile's JSON Schema is closed, so neither validates the combined instance
+directly. The rule (CRF_GEN_PLAN.md §3.4, DDS Traceability specification, conformance) is
+**strip-and-validate**: validate each profile's *view* of the instance. :func:`crf_view` builds
+the CRF profile's view the way the DDS validator (``dds validate``, rule CF-02) does: the header,
+provenance and links; only the CRF claims; the Form, Section and Concept groups and the code
+lists, where clauses, conditions and methods they use; the study events; and the standards that
+content references. There is no union profile.
 """
 from __future__ import annotations
 
@@ -16,6 +20,11 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 EXTENSION_ANNOTATION = "dds.profile.extension"
+CRF_PROFILE_ID = "https://cdisc.org/dds/profiles/crf"
+CRF_GROUP_TYPES = ("Form", "Section", "Concept")
+# root slots the CRF view filters, and those that belong to the Define-XML stage only
+_FILTERED = ("itemGroups", "codeLists", "whereClauses", "conditions", "methods", "profile", "standards")
+_DEFINE_ONLY = ("analyses", "displays", "annotatedCRFs", "annotatedCRF")
 
 
 def profile_extension_slots(profile_yaml: str | Path) -> set[str]:
@@ -55,8 +64,84 @@ def _strip(node: Any, slots: set[str]) -> Any:
     return node
 
 
+def crf_view(instance: dict[str, Any]) -> dict[str, Any]:
+    """The part of a DDS instance the CRF profile owns, for strip-and-validate (see the module
+    docstring). An instance with no CRF content gives a view with no item groups."""
+    view = {k: copy.deepcopy(v) for k, v in instance.items()
+            if k not in _FILTERED and k not in _DEFINE_ONLY}
+    view["profile"] = [c for c in instance.get("profile") or []
+                       if isinstance(c, str) and c.startswith(CRF_PROFILE_ID + "/")]
+    groups = [g for g in instance.get("itemGroups") or []
+              if isinstance(g, dict) and g.get("type") in CRF_GROUP_TYPES]
+    view["itemGroups"] = copy.deepcopy(groups)
+    used = group_references(groups, instance)
+    for name in ("codeLists", "whereClauses", "conditions", "methods"):
+        kept = [copy.deepcopy(v) for v in instance.get(name) or []
+                if isinstance(v, dict) and v.get("OID") in used[name]]
+        if kept:
+            view[name] = kept
+    if "standards" in instance:
+        in_view = _standard_refs(view)
+        anywhere = _standard_refs({k: v for k, v in instance.items() if k != "standards"})
+        view["standards"] = [copy.deepcopy(s) for s in instance.get("standards") or []
+                             if isinstance(s, dict) and (s.get("OID") in in_view or s.get("OID") not in anywhere)]
+    return view
+
+
+def group_references(groups: list[dict[str, Any]], instance: dict[str, Any]) -> dict[str, set[str]]:
+    """The code lists, where clauses, conditions and methods ``groups`` use, following the code
+    lists they were derived from and the conditions the where clauses name."""
+    used: dict[str, set[str]] = {"codeLists": set(), "whereClauses": set(), "conditions": set(),
+                                 "methods": set()}
+
+    def walk(group: dict[str, Any]) -> None:
+        used["whereClauses"].update(r for r in group.get("applicableWhen") or [] if isinstance(r, str))
+        for item in group.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            for key, table in (("codeList", "codeLists"), ("method", "methods"),
+                               ("collectionExceptionCondition", "conditions")):
+                if isinstance(item.get(key), str):
+                    used[table].add(item[key])
+            used["whereClauses"].update(r for r in item.get("applicableWhen") or [] if isinstance(r, str))
+        for slice_ in group.get("slices") or []:
+            if isinstance(slice_, dict):
+                walk(slice_)
+
+    for group in groups:
+        walk(group)
+    code_lists = {c.get("OID"): c for c in instance.get("codeLists") or [] if isinstance(c, dict)}
+    frontier = list(used["codeLists"])
+    while frontier:
+        parent = (code_lists.get(frontier.pop()) or {}).get("wasDerivedFrom")
+        if isinstance(parent, str) and parent not in used["codeLists"]:
+            used["codeLists"].add(parent)
+            frontier.append(parent)
+    for wc in instance.get("whereClauses") or []:
+        if isinstance(wc, dict) and wc.get("OID") in used["whereClauses"]:
+            used["conditions"].update(r for r in wc.get("conditions") or [] if isinstance(r, str))
+    return used
+
+
+def _standard_refs(node: Any) -> set[str]:
+    """Every string value of a ``standard`` key (item groups, items, implements, inputs)."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        if isinstance(node.get("standard"), str):
+            found.add(node["standard"])
+        for value in node.values():
+            found |= _standard_refs(value)
+    elif isinstance(node, list):
+        for value in node:
+            found |= _standard_refs(value)
+    return found
+
+
 def validate_against_profile(instance: dict[str, Any], schema_file: str | Path) -> list[str]:
     """Validate a DDS instance against a profile's JSON Schema.
+
+    The JSON Schema draft is the one the schema declares (the generated profile schemas are
+    2019-09). A combined instance is validated through its view: see :func:`crf_view`.
 
     :param instance: a DDS MetaDataVersion dict
     :param schema_file: path to the profile's ``*.schema.json``
@@ -67,7 +152,8 @@ def validate_against_profile(instance: dict[str, Any], schema_file: str | Path) 
     with open(schema_file, "r", encoding="utf-8") as f:
         schema = json.load(f)
 
-    validator = jsonschema.Draft202012Validator(schema)
+    validator_class = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+    validator = validator_class(schema)
     errors = []
     for err in sorted(validator.iter_errors(instance), key=lambda e: list(e.absolute_path)):
         location = "/".join(str(p) for p in err.absolute_path) or "(root)"

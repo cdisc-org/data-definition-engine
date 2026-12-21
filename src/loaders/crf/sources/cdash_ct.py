@@ -26,6 +26,8 @@ class CdashCtSource:
         self.sdtmct = sdtmct
         self._cache: dict[str, dict[str, Any]] = {}
         self.missing: set[str] = set()
+        #: C-code -> "sdtm" for a list the SDTM CT package served (the CDASH package served the rest)
+        self.from_sdtm: set[str] = set()
 
     def codelist(self, c_code: str) -> dict[str, Any]:
         """Return the codelist payload for a C-code, or ``{}`` when not found.
@@ -43,6 +45,7 @@ class CdashCtSource:
             payload = self._fetch(f"sdtmct-{self.sdtmct}", c_code)
             if payload:
                 logger.info("codelist %s came from SDTM CT (not in CDASH CT)", c_code)
+                self.from_sdtm.add(c_code)
         if not payload:
             self.missing.add(c_code)
         self._cache[c_code] = payload

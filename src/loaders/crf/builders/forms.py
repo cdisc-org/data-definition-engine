@@ -14,10 +14,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..constants import (BC_SYSTEM, CONCEPT_OID_PREFIX, CRF_PROFILE_URI, CRF_SPEC_SYSTEM,
+from ..constants import (BC_SYSTEM, CONCEPT_OID_PREFIX, CRF_SPEC_SYSTEM,
                          FORM_OID_PREFIX, PLACEHOLDER, SDTM_DSS_SYSTEM,
                          SECTION_OID_PREFIX, STD_CDASHIG_OID, YES_NO, generate_oid)
 from ..sources.crf_specializations import CrfGroup
+from . import refs as R
 from . import sdtm_links
 
 logger = logging.getLogger(__name__)
@@ -35,20 +36,26 @@ class FormBuilder:
         self.package_date = package_date
         self.forms: list[dict[str, Any]] = []
 
+    @property
+    def refs(self) -> R.Refs:
+        return self.item_builder.refs
+
     def build_form(self, activity: Any, resolutions: list[dict[str, Any]],
-                   property_by_dec: dict[str, str] | None = None) -> dict[str, Any]:
+                   property_index: dict[str, dict[str, str]] | None = None) -> dict[str, Any]:
         """Build one Form for an activity.
 
         :param activity: a :class:`loaders.crf.usdm.soa.Activity`
         :param resolutions: ordered ``{"group": CrfGroup, "concept_oid": str|None,
-            "bc_name": str}`` entries, one per covered Biomedical Concept
-        :param property_by_dec: DEC C-code -> conceptProperty OID, for item traceability
+            "bc_name": str, "usdm_id": str|None, "properties": [...]}`` entries, one per covered
+            Biomedical Concept (``properties`` are its USDM properties: ``{id, name, dec}``)
+        :param property_index: concept OID -> {DEC C-code -> conceptProperty OID}, for item
+            traceability; each concept's items look up their property in their own concept only
         """
         form_oid = generate_oid([FORM_OID_PREFIX, activity.name])
         section_oid = generate_oid([SECTION_OID_PREFIX, activity.name, "1"])
 
         concepts = [
-            self._build_concept(r, property_by_dec or {})
+            self._build_concept(r, (property_index or {}).get(r.get("concept_oid") or "", {}))
             for r in resolutions
         ]
         domains = sorted({r["group"].domain for r in resolutions if r["group"].domain})
@@ -73,11 +80,11 @@ class FormBuilder:
             "repeating": "No",
             "mandatory": True,
             "standard": STD_CDASHIG_OID,
-            "profile": [CRF_PROFILE_URI],
-            "crfActivityRef": activity.id,
             "aliases": [{"context": "USDM", "name": activity.id}],
             "slices": [section],
         }
+        # the USDM activity the form collects (this replaces the retired crfActivityRef)
+        R.add(form, self.refs.usdm(activity.id, activity.label or activity.name))
         if domains:
             form["aliases"].insert(0, {"context": "SDTM", "name": ", ".join(domains)})
         if len(domains) == 1:
@@ -89,7 +96,16 @@ class FormBuilder:
     def _build_concept(self, resolution: dict[str, Any],
                        property_by_dec: dict[str, str]) -> dict[str, Any]:
         group: CrfGroup = resolution["group"]
-        items = self.item_builder.build_group_items(group, property_by_dec)
+        items = self.item_builder.build_group_items(group, property_by_dec,
+                                                    resolution.get("properties"))
+        # a pre-specified (Protocol) field's value comes from the study design: it implements a
+        # USDM element (rule MP-06), its concept's property when one matched, else the concept
+        concept_ref = self.refs.usdm(resolution.get("usdm_id"), resolution.get("bc_name"))
+        for item in items:
+            protocol = any(o.get("type") == "Protocol" for o in item.get("origin") or [] if isinstance(o, dict))
+            names_usdm = any(r.get("input") == self.refs.usdm_oid for r in item.get("implements") or [])
+            if protocol and concept_ref and not names_usdm:
+                R.add(item, concept_ref)
 
         concept: dict[str, Any] = {
             "OID": generate_oid([CONCEPT_OID_PREFIX, group.crf_group_id]),
@@ -102,8 +118,15 @@ class FormBuilder:
             "standard": STD_CDASHIG_OID,
             "items": items,
             "coding": self._coding(resolution, group),
-            "crfSpecializationRef": f"/mdr/specializations/crf/specializations/{group.crf_group_id}",
         }
+        # what the concept implements: its CRF specialization (this replaces the retired
+        # crfSpecializationRef), its COSMoS biomedical concept and SDTM dataset specialization, and
+        # its USDM biomedical concept
+        R.add(concept,
+              self.refs.crf_specialization(group.crf_group_id),
+              self.refs.biomedical_concept(group.bc_id, resolution.get("bc_name") or group.short_name),
+              self.refs.dataset_specialization(group.vlm_group_id),
+              self.refs.usdm(resolution.get("usdm_id"), resolution.get("bc_name")))
         if group.domain:
             concept["domain"] = group.domain
         if group.implementation_option:

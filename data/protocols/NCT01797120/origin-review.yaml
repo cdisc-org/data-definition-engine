@@ -339,6 +339,10 @@ replaced:
     stageA: Collected/Investigator
     crf: Collected/Investigator p. 6; Protocol/Sponsor p. 7
     pin: __PLACEHOLDER__
+  IT.MH.MHEVDTYP:
+    stageA: Assigned/Sponsor
+    crf: Protocol/Sponsor p. 7
+    pin: __PLACEHOLDER__
   IT.MH.MHCAT:
     stageA: Assigned/Sponsor
     crf: Protocol/Sponsor p. 6
@@ -410,6 +414,12 @@ noPages:
     origin: Collected/Investigator
     pin: __PLACEHOLDER__
   IT.CM.CMOCCUR:
+    origin: Collected/Investigator
+    pin: __PLACEHOLDER__
+  IT.CM.CMDOSRGM:
+    origin: Collected/Investigator
+    pin: __PLACEHOLDER__
+  IT.CM.CMRSDISC:
     origin: Collected/Investigator
     pin: __PLACEHOLDER__
   IT.RE.REORRES.FVC:
@@ -565,8 +575,6 @@ noPages:
 
 unknownOids: {}
 
-unpaired:
-  "MHPRESP = Y; MHOCCUR = Y; MHEVDTYP = SYMPTOM ONSET: target MH.MHEVDTYP has no SDTMItemOIDs pair":
-    pin: __PLACEHOLDER__
+unpaired: {}
 
 pins: {}

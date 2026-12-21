@@ -94,11 +94,12 @@ class TestAnswers:
         written = rewrite(first)
         assert written["methods"][AEENRF]["documents"] == [{"leafID": "LF.AE", "pages": [3]}]
         assert written["resources"] == {"LF.AE": LEAF}
-        dds_text, patch_text = ((tmp_path / "dds-out.json").read_text(), Path(first.patch_file).read_text())
+        dds_text, patch_text = (_without_run_records(tmp_path / "dds-out.json"),
+                                Path(first.patch_file).read_text())
         second = go(dds, patch=None)
         second.save()
         rewrite(second)
-        assert (tmp_path / "dds-out.json").read_text() == dds_text
+        assert _without_run_records(tmp_path / "dds-out.json") == dds_text
         assert Path(second.patch_file).read_text() == patch_text
 
     def test_a_partly_answered_placeholder_stays_open(self, dds, go):
@@ -172,3 +173,12 @@ class TestTheRewrite:
         assert completed.returncode == 0, completed.stderr
         assert "from define-patch answers  1" in completed.stdout
         assert yaml.safe_load(patch.read_text())["methods"][AEENRF]["description"] == "Compare AEENDTC with RFENDTC."
+
+
+def _without_run_records(path):
+    """The written DDS less what records the run itself: its inputs (the second run reads the
+    rewritten patch, whose checksum differs) and its activity (start and end times)."""
+    written = json.loads(Path(path).read_text())
+    written.pop("inputs", None)
+    written.pop("generation", None)
+    return json.dumps(written, indent=2)

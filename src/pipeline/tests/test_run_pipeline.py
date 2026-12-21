@@ -33,7 +33,9 @@ def study_yaml(tmp_path) -> Path:
         "study": "S1", "usdm_file": "S1-latest.json", "crf_spec_file": "../../specs.csv",
         "dds_define": "../../define-xml/output/S1_DDS.json", "output_dir": "../../output/S1",
         "sdtmct": "2025-09-26", "cdashct": "2026-03-27",
-        "commands": {"crfvalidate": "/opt/crfutils/bin/crfvalidate", "crfpdf": "/opt/crfutils/bin/crfpdf"},
+        # dds "" keeps the DDS validator check out, whether or not dds is on this machine's PATH
+        "commands": {"crfvalidate": "/opt/crfutils/bin/crfvalidate", "crfpdf": "/opt/crfutils/bin/crfpdf",
+                     "dds": ""},
     }))
     return path
 
@@ -61,8 +63,8 @@ def _stage_of(command):
     joined = " ".join(command)
     for needle, stage in (("create_define_json", "A"), ("crf_loader", "B"), ("crf_generator", "C"),
                           ("crfvalidate", "D"), ("crfpdf", "D"), ("loaders.pagerefs", "E"),
-                          ("loaders.defaults", "F"), ("loaders.methods", "G"), ("define_generator", "H"),
-                          ("defineutils", "H")):
+                          ("loaders.defaults", "F"), ("loaders.methods", "G"), ("loaders.linker", "L"),
+                          ("dds validate", "L"), ("define_generator", "H"), ("defineutils", "H")):
         if needle in joined:
             return stage
     return "?"
@@ -72,10 +74,10 @@ def test_stages_run_in_order_in_their_folders_with_absolute_paths(study_yaml):
     recorder = Recorder()
     pipeline = P.Pipeline(P.load_study(study_yaml), python="py", runner=recorder, echo=lambda _: None)
     pipeline.run()
-    assert [_stage_of(c) for c, _ in recorder.calls] == ["A", "B", "C", "D", "D", "E", "F", "G", "H", "H"]
+    assert [_stage_of(c) for c, _ in recorder.calls] == ["A", "B", "C", "D", "D", "E", "F", "G", "L", "H", "H"]
     cwds = [Path(cwd) for _, cwd in recorder.calls]
     assert cwds[0] == P.SRC / "define-xml" and cwds[1] == P.SRC and cwds[2] == P.SRC / "generators" / "crf"
-    assert cwds[5] == cwds[6] == cwds[7] == P.SRC and cwds[8] == P.SRC / "generators" / "define"
+    assert cwds[5] == cwds[6] == cwds[7] == cwds[8] == P.SRC and cwds[9] == P.SRC / "generators" / "define"
     for command, _ in recorder.calls:
         for part in command:
             if part.endswith((".json", ".xml", ".yaml", ".csv", ".pdf")):
@@ -84,7 +86,7 @@ def test_stages_run_in_order_in_their_folders_with_absolute_paths(study_yaml):
     crfpdf = next(c for c, _ in recorder.calls if "crfpdf" in c[0])
     assert crfpdf[0] == "/opt/crfutils/bin/crfpdf" and crfpdf[crfpdf.index("-o") + 1].endswith("/output/S1/acrf.pdf")
     record = json.loads(pipeline.write_record().read_text())
-    assert [s["stage"] for s in record["steps"]] == ["A", "B", "C", "D", "D", "E", "F", "G", "H", "H"]
+    assert [s["stage"] for s in record["steps"]] == ["A", "B", "C", "D", "D", "E", "F", "G", "L", "H", "H"]
 
 
 def test_review_files_are_applied_when_they_exist(study_yaml):
@@ -117,8 +119,12 @@ def test_stages_a_and_f_apply_the_define_patch_and_stage_g_rewrites_it(study_yam
     assert methods[methods.index("--patch_file") + 1] == str(study.define_patch)
     assert methods[methods.index("--report") + 1] == str(study.output_dir / "methods-report.yaml")
     assert "--patch_read_only" not in methods and study.define_patch in steps["methods loader"].outputs
+    linker = steps["linker"].command
+    assert linker[linker.index("--dds_in") + 1] == str(study.output_dir / "dds-methods.json")
+    assert linker[linker.index("--dds_out") + 1] == str(study.output_dir / "dds-linked.json")
+    assert linker[linker.index("--report") + 1] == str(study.output_dir / "linker-report.yaml")
     generator = steps["define generator"].command
-    assert generator[generator.index("-t") + 1] == str(study.output_dir / "dds-methods.json")
+    assert generator[generator.index("-t") + 1] == str(study.output_dir / "dds-linked.json")
 
 
 @pytest.mark.parametrize("key, stage, default", [("defaults", "F", P.DEFAULT_DICTIONARY),
@@ -163,10 +169,13 @@ def test_from_and_to(study_yaml):
     assert [_stage_of(c) for c, _ in recorder.calls] == ["E", "F"]
     recorder.calls.clear()
     pipeline.run("F")
-    assert [_stage_of(c) for c, _ in recorder.calls] == ["F", "G", "H", "H"]
+    assert [_stage_of(c) for c, _ in recorder.calls] == ["F", "G", "L", "H", "H"]
     recorder.calls.clear()
     pipeline.run("G")
-    assert [_stage_of(c) for c, _ in recorder.calls] == ["G", "H", "H"]
+    assert [_stage_of(c) for c, _ in recorder.calls] == ["G", "L", "H", "H"]
+    recorder.calls.clear()
+    pipeline.run("L", "L")
+    assert [_stage_of(c) for c, _ in recorder.calls] == ["L"]
     with pytest.raises(P.PipelineError, match="not a range"):
         pipeline.run("H", "A")
 
@@ -240,7 +249,7 @@ SMALL_DDS = {
 
 
 def _real_g_and_h(command, cwd):
-    """The methods loader and the Define generator run for real; defineutils is stubbed."""
+    """The methods loader, the linker and the Define generator run for real; defineutils is stubbed."""
     if "defineutils.validate" in command:
         return SimpleNamespace(returncode=0)
     completed = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
@@ -266,7 +275,7 @@ def test_from_g_answers_a_placeholder_method_with_the_real_methods_loader_and_de
     pipeline = P.Pipeline(study, python=sys.executable, runner=_real_g_and_h, echo=lambda _: None)
 
     pipeline.run("G")
-    assert [step["stage"] for step in pipeline.record] == ["G", "H", "H"]
+    assert [step["stage"] for step in pipeline.record] == ["G", "L", "H", "H"]
     report = yaml.safe_load(study.methods_report.read_text())
     assert report["placeholders"] == {"MT.AE.AEENRF": ["IT.AE.AEENRF"]}
     assert set(report["assigned"]) == {"MT.USUBJID", "MT.SEQ"}
@@ -289,3 +298,39 @@ def test_from_g_answers_a_placeholder_method_with_the_real_methods_loader_and_de
     rewritten = yaml.safe_load(study.define_patch.read_text())
     assert rewritten["resources"] == {"LF.AE": {"title": "AE derivations", "href": "ae-derivations.pdf"}}
     assert json.loads(study.dds_defaults.read_text()) == SMALL_DDS     # G never writes its input
+
+
+def test_the_dds_validator_runs_after_the_linker_when_configured(study_yaml):
+    data = yaml.safe_load(study_yaml.read_text())
+    data["commands"]["dds"] = "env PYTHONPATH=/opt/dds/tools python -m dds"
+    study_yaml.write_text(yaml.safe_dump(data))
+    study = P.load_study(study_yaml)
+    step = next(s for s in P.steps(study, "py") if s.name == "dds validate")
+    assert step.stage == "L" and step.check
+    assert step.command == ["env", "PYTHONPATH=/opt/dds/tools", "python", "-m", "dds", "validate",
+                            str(study.output_dir / "dds-linked.json")]
+    recorder = Recorder(codes={" validate ": 1})
+    pipeline = P.Pipeline(study, python="py", runner=recorder, echo=lambda _: None)
+    pipeline.run("L", "L")
+    assert pipeline.open_items()["validation failures"] == 1      # an open item, not a stop
+
+
+def test_the_dds_validator_is_skipped_when_not_installed(study_yaml, monkeypatch):
+    data = yaml.safe_load(study_yaml.read_text())
+    del data["commands"]["dds"]
+    study_yaml.write_text(yaml.safe_dump(data))
+    monkeypatch.setattr(P.shutil, "which", lambda name: None)
+    assert "dds validate" not in {s.name for s in P.steps(P.load_study(study_yaml), "py")}
+    monkeypatch.setattr(P.shutil, "which", lambda name: "/usr/bin/" + name)
+    assert P.load_study(study_yaml).dds == ["dds"]
+
+
+def test_the_linker_report_counts_as_open_items(study_yaml):
+    study = P.load_study(study_yaml)
+    study.output_dir.mkdir(parents=True, exist_ok=True)
+    study.linker_report.write_text(yaml.safe_dump({
+        "unmatched": {"IT.CRF.LBNAM": {"LB.LBNAM": "the Define has no LB.LBNAM"}},
+        "derivedUnbound": {"IT.SV.SVSTDTC": {"method": "MT.SVSTDTC", "unresolved": ["DTC"]}},
+        "noPages": ["IT.VS.VSORRES.SYSBP"]}))
+    items = P.Pipeline(study, python="py", runner=Recorder(), echo=lambda _: None).open_items()
+    assert (items["linker unmatched"], items["linker derived unbound"], items["linker noPages"]) == (1, 1, 1)

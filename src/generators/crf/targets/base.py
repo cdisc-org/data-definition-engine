@@ -45,6 +45,40 @@ def sdtm_item_oids(links: list[dict[str, Any]] | None) -> str:
                     for link in as_list(links) if isinstance(link, dict) and link.get("item"))
 
 
+#: the CDISC Library API base the DDS ``implements`` URIs start with
+LIBRARY_API = "https://library.cdisc.org/api"
+
+
+def crf_specialization_ref(group: dict[str, Any]) -> str | None:
+    """The CDISC Library CRF specialization a Concept group comes from, as a Library path
+    (``/mdr/specializations/crf/specializations/SYSBP_DENORMALIZED``, the alias text written
+    before): the ``implements`` reference to it (input ``IN.LIB.CRF``, or a
+    ``/specializations/crf/`` URI), or the retired ``crfSpecializationRef`` extension in a DDS
+    written before it was retired."""
+    for ref in as_list(group.get("implements")):
+        if not isinstance(ref, dict) or not ref.get("uri"):
+            continue
+        uri = str(ref["uri"])
+        if ref.get("input") == "IN.LIB.CRF" or "/specializations/crf/" in uri:
+            return uri[len(LIBRARY_API):] if uri.startswith(LIBRARY_API + "/") else uri
+    return group.get("crfSpecializationRef") or None
+
+
+def event_timing(event: dict[str, Any]) -> str | None:
+    """A study event's timing, as text for its ``timing`` Alias: the DDS ``timing`` alias the CRF
+    loader writes, or the inline ``occurrence.timing`` of a DDS written before."""
+    timing = (event.get("occurrence") or {}).get("timing")
+    if isinstance(timing, dict) and timing.get("value"):
+        parts = [timing.get("type") or "", timing.get("value") or ""]
+        if timing.get("label"):
+            parts.append(f"({timing['label']})")
+        return " ".join(p for p in parts if p)
+    for alias in as_list(event.get("aliases")):
+        if isinstance(alias, dict) and alias.get("context") == "timing" and alias.get("name"):
+            return str(alias["name"])
+    return None
+
+
 def require_unique_alias_contexts(element: Any) -> Any:
     """Fail when an element carries two Aliases with the same Context.
 

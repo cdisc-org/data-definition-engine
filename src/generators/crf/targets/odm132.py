@@ -25,7 +25,8 @@ from generators.crf.constants import (CODELIST_DATATYPE_132, CTX_BC, CTX_CDISC_N
                                       CTX_SUBSET_OF, CTX_TIMING, CTX_USDM,
                                       DATATYPE_TO_ODM, DEFAULT_ORIGINATOR,
                                       DEFAULT_SOURCE_SYSTEM, NS_URI, REPEATING_TO_132)
-from generators.crf.targets.base import (OdmTarget, as_list, require_unique_alias_contexts,
+from generators.crf.targets.base import (OdmTarget, as_list, crf_specialization_ref, event_timing,
+                                         require_unique_alias_contexts,
                                          sdtm_item_oids)
 
 logger = logging.getLogger(__name__)
@@ -176,8 +177,9 @@ class Odm132Target(OdmTarget):
                 igd.Alias.append(self.alias(CTX_BC, f"{system}/{coding.get('code')}"))
             elif SDTM_SYSTEM_HINT in system:
                 igd.Alias.append(self.alias(CTX_SDTM_SPEC, f"{system}/{coding.get('code')}"))
-        if group.get("crfSpecializationRef"):
-            igd.Alias.append(self.alias(CTX_CRF_SPEC, group["crfSpecializationRef"]))
+        specialization = crf_specialization_ref(group)
+        if specialization:
+            igd.Alias.append(self.alias(CTX_CRF_SPEC, specialization))
         for alias in as_list(group.get("aliases")):
             igd.Alias.append(self.alias(alias["context"], alias["name"]))
         return require_unique_alias_contexts(igd)
@@ -287,9 +289,9 @@ class Odm132Target(OdmTarget):
             sed.FormRef.append(ODM.FormRef(
                 FormOID=form_oid, OrderNumber=order,
                 Mandatory="Yes" if self.form_mandatory(form_oid) else "No"))
-        timing = (event.get("occurrence") or {}).get("timing") or {}
-        if timing.get("value"):
-            sed.Alias.append(self.alias(CTX_TIMING, _timing_text(timing)))
+        timing = event_timing(event)
+        if timing:
+            sed.Alias.append(self.alias(CTX_TIMING, timing))
         if event.get("crfEncounterRef"):
             sed.Alias.append(self.alias(CTX_USDM, event["crfEncounterRef"]))
         return sed
@@ -349,11 +351,6 @@ class Odm132Target(OdmTarget):
         return self.measurement_units[symbol]
 
 
-def _timing_text(timing: dict[str, Any]) -> str:
-    parts = [timing.get("type") or "", timing.get("value") or ""]
-    if timing.get("label"):
-        parts.append(f"({timing['label']})")
-    return " ".join(p for p in parts if p)
 
 
 def _odmlib_version() -> str:

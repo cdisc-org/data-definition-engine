@@ -18,6 +18,7 @@ from ..constants import (BC_SYSTEM, CDISC_ORG_SYSTEM, CRF_ITEM_OID_PREFIX, DATAT
                          ORIGIN_COLLECTED, ORIGIN_DERIVED, ORIGIN_PROTOCOL, PLACEHOLDER,
                          YES_NO, generate_oid)
 from ..sources.crf_specializations import CrfGroup, CrfItem
+from . import refs as R
 from . import sdtm_links
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,8 @@ class ItemBuilder:
 
     def __init__(self, cdashig: Any, codelists: Any,
                  sdtm_item_oids: set[str] | None = None,
-                 define_index: sdtm_links.DefineIndex | None = None) -> None:
+                 define_index: sdtm_links.DefineIndex | None = None,
+                 refs: R.Refs | None = None) -> None:
         """
         :param cdashig: a :class:`CdashigSource`
         :param codelists: a :class:`CodeListBuilder`
@@ -39,11 +41,14 @@ class ItemBuilder:
             resolve ``crfSdtmTarget.items`` references to real targets
         :param define_index: the Define items, value lists and where clauses of the input
             DDS; without it no ``crfSdtmTarget.links`` are written
+        :param refs: builds the ``implements`` references; without it only those to declared
+            standards (the CDASHIG fields) are written
         """
         self.cdashig = cdashig
         self.codelists = codelists
         self.sdtm_item_oids = sdtm_item_oids or set()
         self.define_index = define_index
+        self.refs = refs or R.Refs()
         #: targets that need a person: {"item", "annotation", "target", "reason"}
         self.mapping_review: list[dict[str, str]] = []
         #: annotation variables replaced by the CDASHIG mapping target
@@ -57,9 +62,13 @@ class ItemBuilder:
         #: was filled in from CDASHIG ("cdashig"). Two spec-authored questions that
         #: disagree are a real conflict; a spec one and a CDASHIG one are not.
         self.question_source: dict[str, str] = {}
+        #: OIDs of shared items whose concepts name different conceptProperties
+        self._ambiguous_property: set[str] = set()
+        self._usdm_properties: list[dict[str, str]] = []
 
     def build_group_items(self, group: CrfGroup,
-                          property_by_dec: dict[str, str] | None = None
+                          property_by_dec: dict[str, str] | None = None,
+                          usdm_properties: list[dict[str, str]] | None = None
                           ) -> list[dict[str, Any]]:
         """Build every item of a CRF group, in order.
 
@@ -67,8 +76,13 @@ class ItemBuilder:
         dicts are inlined into the Concept group. An item shared by several concepts
         therefore appears once per concept; the generator deduplicates ItemDefs by OID
         when it emits them, the same way the Define generator handles value-list slices.
+
+        :param property_by_dec: this concept's DEC C-code -> conceptProperty OID
+        :param usdm_properties: this concept's USDM biomedical concept properties, as
+            ``{"id", "name", "dec"}``; each field implements the one it collects
         """
         property_by_dec = property_by_dec or {}
+        self._usdm_properties = usdm_properties or []
         built: list[dict[str, Any]] = []
         units_by_base = self._units_index(group)
         for spec_item in group.items:
@@ -177,9 +191,23 @@ class ItemBuilder:
         return True
 
     def _merge(self, existing: dict[str, Any], candidate: dict[str, Any]) -> None:
-        """Fill fields the existing definition leaves empty from the candidate."""
+        """Fill fields the existing definition leaves empty from the candidate.
+
+        A field shared by several concepts (every vital signs concept collects VSDAT) implements
+        each concept's property, so ``implements`` is the union; its single ``conceptProperty``
+        is dropped when the concepts disagree, rather than naming the first concept's property
+        for all of them.
+        """
+        for ref in candidate.get("implements") or []:
+            R.add(existing, ref)
+        if existing.get("conceptProperty") and candidate.get("conceptProperty") \
+                and existing["conceptProperty"] != candidate["conceptProperty"]:
+            del existing["conceptProperty"]
+            self._ambiguous_property.add(existing["OID"])
         for key, value in candidate.items():
-            if key == "OID" or value in (None, "", [], {}):
+            if key in ("OID", "implements") or value in (None, "", [], {}):
+                continue
+            if key == "conceptProperty" and existing["OID"] in self._ambiguous_property:
                 continue
             current = existing.get(key)
             if current in (None, "", [], {}, PLACEHOLDER):
@@ -273,6 +301,12 @@ class ItemBuilder:
         if sdtm_target:
             item["crfSdtmTarget"] = sdtm_target
 
+        # what the field implements: its CDASHIG field, and the property of its concept's USDM
+        # biomedical concept that it collects
+        prop = self._usdm_property(spec, sdtm_target or {})
+        R.add(item, self.refs.cdashig_field(field, group.domain, spec.variable_name),
+              self.refs.usdm(prop.get("id"), prop.get("name")) if prop else None)
+
         if spec.selection_type:
             item["crfSelectionType"] = spec.selection_type
         if hidden:
@@ -281,6 +315,21 @@ class ItemBuilder:
             item["crfDerived"] = True
 
         return item
+
+    def _usdm_property(self, spec: CrfItem, target: dict[str, Any]) -> dict[str, str] | None:
+        """The concept's USDM property this field collects: the one with the field's DEC code,
+        the first SDTM target variable breaking a tie (a concept can use one DEC twice, as
+        CMDOSE and CMDOSTXT both use C83221); else the one named like that target variable."""
+        if not self._usdm_properties:
+            return None
+        variables = [link.get("variable") for link in target.get("links") or []] + \
+            list(target.get("variables") or [])
+        primary = next((v for v in variables if v), spec.variable_name)
+        by_dec = [p for p in self._usdm_properties if spec.dec_id and p.get("dec") == spec.dec_id]
+        if len(by_dec) == 1:
+            return by_dec[0]
+        named = [p for p in (by_dec or self._usdm_properties) if p.get("name") == primary]
+        return named[0] if len(named) == 1 else None
 
     @staticmethod
     def _origin(spec: CrfItem, derived: bool) -> dict[str, str]:

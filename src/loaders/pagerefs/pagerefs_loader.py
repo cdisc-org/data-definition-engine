@@ -41,7 +41,7 @@ _SRC = Path(__file__).resolve().parents[2]
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from loaders.common import dds_io  # noqa: E402
+from loaders.common import dds_io, provenance  # noqa: E402
 from loaders.common.patch import PLACEHOLDER, is_placeholder  # noqa: E402
 from loaders.common.where_clauses import admits  # noqa: E402
 from loaders.crf.builders.sdtm_links import DefineIndex  # noqa: E402
@@ -66,6 +66,11 @@ class PagerefsLoader:
             raise PagerefsError("--dds_out must differ from --dds_in: the loader always starts "
                                 "from the CRF-enriched DDS, so a re-run replaces the CRF origins")
         self.dds_in, self.crf, self.dds_out = dds_in, crf, dds_out
+        self.pagerefs_file = pagerefs
+        self.review_file: str | None = None
+        self.started = provenance.now()
+        #: the Define items whose origin this run wrote (stamped with its activity)
+        self.changed: list[dict[str, Any]] = []
         try:
             self.dds, self.wrapped = dds_io.load_dds(dds_in)
             with open(pagerefs, "r", encoding="utf-8") as f:
@@ -116,13 +121,13 @@ class PagerefsLoader:
         return problems
 
     def _leaf(self) -> dict[str, Any]:
-        acrfs = self.dds.get("annotatedCRFs") or []
-        return acrfs[0] if acrfs and isinstance(acrfs[0], dict) else {}
+        return dds_io.annotated_crf(self.dds) or {}
 
     # -- pins -----------------------------------------------------------------
     def load_review(self, path: str) -> None:
         """Read the pins of an answered ``origin-review.yaml``."""
         self.pins, self.extra_pins, self.answered = origin_review.read_pins(path)
+        self.review_file = path
 
     def _pin_for(self, oid: str, dataset: str, variable: str, vl_oid: str | None) -> Any:
         for key in (oid, vl_oid, f"{dataset}.{variable}"):
@@ -161,12 +166,14 @@ class PagerefsLoader:
                 if pinned is not None:
                     item["origin"] = pinned
                     self.report["pinned"] += 1
+                    self.changed.append(item)
                 if evidence and _real(stage_a) and _kinds(stage_a) != _kinds(crf_origins):
                     self.review["replaced"][oid] = self._replaced_entry(stage_a, crf_origins, pin)
                 continue
             if not crf_origins:
                 continue
             item["origin"] = crf_origins
+            self.changed.append(item)
             self.report["crfOrigins" if source == "crf" else "fallbackOrigins"] += 1
             if _real(stage_a) and _kinds(stage_a) != _kinds(crf_origins):
                 self.report["replaced"] += 1
@@ -274,7 +281,19 @@ class PagerefsLoader:
         return {section: sum(1 for entry in entries.values() if is_placeholder(entry.get("pin")))
                 for section, entries in self.review.items()}
 
+    def record_provenance(self) -> None:
+        """Record the run: the pagerefs file, the CRF it was made from and the origin review
+        are its inputs, and each item whose origin it wrote is stamped (DDS traceability W5)."""
+        provenance.record_run(self.dds, provenance.GEN_PAGEREFS, "pagerefs loader", [
+            provenance.file_input("IN.PAGEREFS", self.pagerefs_file, "aCRF page references "
+                                  "(crfutils crfpdf)", "Other",
+                                  str(self.refs.get("schema_version") or "") or None),
+            provenance.file_input("IN.CRF.ODM", self.crf, "ODM CRF (CRF generator)", "Other"),
+            provenance.patch_input("IN.REVIEW.ORIGIN", self.review_file, "Origin review (sponsor answers)"),
+        ], self.started, self.changed)
+
     def save(self) -> None:
+        self.record_provenance()
         dds_io.save_dds(self.dds, self.dds_out, self.wrapped)
 
     def write_review(self, path: str) -> None:
@@ -374,10 +393,11 @@ def main() -> None:
         print(f"✅ origin review written to {args.patch_file}")
     print(loader.summary())
     if args.validate:
-        from loaders.common.profiles import validate_against_profile
+        from loaders.common.profiles import crf_view, validate_against_profile
         schema = (Path(__file__).resolve().parents[3] / "schemas" / "dds" / "profiles" / "crf"
                   / "crf.schema.json") if args.validate == "default" else Path(args.validate)
-        errors = validate_against_profile(loader.dds, str(schema))
+        # the CRF profile's view of the combined instance (strip-and-validate)
+        errors = validate_against_profile(crf_view(provenance.strip_nulls(loader.dds)), str(schema))
         for error in errors[:20]:
             print(f"  ✗ {error}")
         if errors:

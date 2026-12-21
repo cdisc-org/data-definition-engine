@@ -8,6 +8,7 @@ import pytest
 from loaders.crf.builders.codelists import CodeListBuilder
 from loaders.crf.builders.forms import FormBuilder
 from loaders.crf.builders.items import ItemBuilder
+from loaders.crf.builders.refs import Refs
 from loaders.crf.builders.study_events import StudyEventBuilder
 from loaders.crf.sources.cdash_ct import CdashCtSource
 from loaders.crf.sources.cdashig import CdashigSource
@@ -169,6 +170,22 @@ class TestItemBuilder:
                  for i in items.build_group_items(group, {"C70856": "CONCPROP.BCP_44"})}
         assert built["IT.CRF.SYSBP_VSORRES"]["conceptProperty"] == "CONCPROP.BCP_44"
 
+    def test_shared_item_drops_a_concept_property_the_concepts_disagree_on(self, items, spec_source):
+        groups = spec_source.groups()
+        items.build_group_items(groups["SYSBP_DENORMALIZED"], {"C82515": "CONCPROP.SYSBP_DTC"})
+        items.build_group_items(groups["DIABP_DENORMALIZED"], {"C82515": "CONCPROP.DIABP_DTC"})
+        vsdat = items.by_oid("IT.CRF.VSDAT")
+        assert "conceptProperty" not in vsdat
+
+    def test_field_implements_its_usdm_concept_property(self, cdashig, codelists, spec_source):
+        items = ItemBuilder(cdashig, codelists, refs=Refs("usdm.json", {"IN.USDM"}))
+        group = spec_source.groups()["SYSBP_DENORMALIZED"]
+        props = [{"id": "BCP_44", "name": "VSORRES", "dec": "C70856"},
+                 {"id": "BCP_45", "name": "VSORRESU", "dec": "C70857"}]
+        built = {i["OID"]: i for i in items.build_group_items(group, {}, props)}
+        uris = [r["uri"] for r in built["IT.CRF.SYSBP_VSORRES"]["implements"]]
+        assert "usdm.json#BCP_44" in uris
+
 
 class TestFormBuilder:
     def _build(self, items, spec_source, usdm_soa):
@@ -225,8 +242,40 @@ class TestFormBuilder:
 
     def test_usdm_activity_provenance(self, items, spec_source, usdm_soa):
         form = self._build(items, spec_source, usdm_soa)
-        assert form["crfActivityRef"] == "Activity_1"
+        assert "crfActivityRef" not in form              # retired: implements replaces it
         assert {"context": "USDM", "name": "Activity_1"} in form["aliases"]
+
+    def test_form_implements_its_usdm_activity(self, cdashig, codelists, spec_source, usdm_soa):
+        items = ItemBuilder(cdashig, codelists, refs=Refs("usdm.json", {"IN.USDM", "IN.LIB.CRF"}))
+        form = self._build(items, spec_source, usdm_soa)
+        assert form["implements"][0] == {"uri": "usdm.json#Activity_1", "input": "IN.USDM",
+                                         "label": "USDM Activity_1 (Vital Signs)"}
+        concept = form["slices"][0]["slices"][0]
+        assert "crfSpecializationRef" not in concept     # retired: implements replaces it
+        assert concept["implements"][0]["uri"].endswith("/specializations/SYSBP_DENORMALIZED")
+        assert concept["implements"][0]["input"] == "IN.LIB.CRF"
+
+    def test_a_prefilled_field_implements_its_usdm_concept(self, cdashig, codelists, spec_source, usdm_soa):
+        # rule MP-06: a Protocol-origin value comes from the study design, so the field names the
+        # USDM element it comes from: its concept, when no USDM property of it matched
+        items = ItemBuilder(cdashig, codelists, refs=Refs("usdm.json", {"IN.USDM"}))
+        soa = SoA(study_design(usdm_soa))
+        resolution = {"group": spec_source.groups()["SYSBP_DENORMALIZED"],
+                      "concept_oid": "CONC.BiomedicalConcept_7", "bc_name": "Systolic Blood Pressure",
+                      "usdm_id": "BiomedicalConcept_7"}
+        form = FormBuilder(items, "2025-12-31").build_form(soa.activities[0], [resolution])
+        fields = {i["OID"]: i for i in form["slices"][0]["slices"][0]["items"]}
+        unit = fields["IT.CRF.SYSBP_VSORRESU"]
+        assert unit["origin"][0]["type"] == "Protocol"
+        assert [r["uri"] for r in unit["implements"] if r["input"] == "IN.USDM"] == \
+            ["usdm.json#BiomedicalConcept_7"]
+        collected = fields["IT.CRF.SYSBP_VSORRES"]
+        assert not [r for r in collected.get("implements") or [] if r["input"] == "IN.USDM"]
+
+    def test_no_reference_to_an_undeclared_input(self, items, spec_source, usdm_soa):
+        form = self._build(items, spec_source, usdm_soa)
+        assert "implements" not in form
+        assert "implements" not in form["slices"][0]["slices"][0]
 
 
 class TestStudyEventBuilder:
@@ -254,11 +303,14 @@ class TestStudyEventBuilder:
         builder.build({"Activity_1": "IG.FORM.VITAL-SIGNS"})
         assert builder.unbound == ["SE.C1D15"]
 
-    def test_occurrence_carries_the_timing(self, usdm_soa):
+    def test_timing_becomes_an_alias(self, usdm_soa):
         soa = SoA(study_design(usdm_soa))
-        events = StudyEventBuilder(soa).build({})
-        assert events[1]["occurrence"]["timing"]["value"] == "P0D"
-        assert events[1]["occurrence"]["event"] == "SAI_2"
+        events = StudyEventBuilder(soa, Refs("usdm.json", {"IN.USDM"})).build({})
+        assert "occurrence" not in events[1]
+        timing = [a["name"] for a in events[1]["aliases"] if a["context"] == "timing"]
+        assert len(timing) == 1 and "P0D" in timing[0]
+        uris = [r["uri"] for r in events[1]["implements"]]
+        assert uris == ["usdm.json#Encounter_2", "usdm.json#SAI_2"]
 
     def test_encounter_type_becomes_coding(self, usdm_soa):
         soa = SoA(study_design(usdm_soa))

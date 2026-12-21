@@ -1,19 +1,22 @@
 # ====================================================================
 # Define-JSON Placeholder Patch File
 # Study    : NCT01797120
-# Generated: 2026-10-26
-# Written by loaders/defaults (pipeline stage F): what is still open once the
-# defaults are filled, plus every value already answered.
+# Generated: 2026-12-21
+# Written by loaders/methods (pipeline stage G): what is still open once the
+# defaults are filled and the methods attached, plus every value already answered.
 #
 # Instructions:
 #   1. Replace every __PLACEHOLDER__ with a valid value
 #   2. Fill every null with an appropriate number
-#   3. Re-run the pipeline: stage A and stage F apply the answers (--from F is enough)
+#   3. Re-run the pipeline: --from F after answering any value, or --from G
+#      when only methods and resources were answered
 #
 # Valid values for origin[].type:
 #   Assigned | Collected | Derived | Not Available | Other | Predecessor | Protocol
 # Valid values for origin[].source:
 #   Investigator | Sponsor | Subject | Vendor
+# Valid values for methods type:
+#   Computation | Imputation
 # ====================================================================
 
 itemGroups:
@@ -77,6 +80,8 @@ items:
         source: __PLACEHOLDER__
   IT.EC.ECDOSRGM:  # ECDOSRGM - Intended Dose Regimen
     length: null
+  IT.EC.ECFAST:  # ECFAST - Fasting Status
+    length: null
   IT.TR.TRSTRESN:  # TRSTRESN - Numeric Result/Finding in Standard Units
     length: null
   IT.TR.TRORRES.LDIAM:  # TRORRES
@@ -118,4 +123,172 @@ items:
   IT.SE.ELEMENT:  # ELEMENT - Description of Element
     length: null
 
-codeLists: {}
+codeLists:
+  # codeListItems: one entry per term; codedValue is the submission value
+  CL.ECOG101OR:  # Eastern Cooperative Oncology Group Performance Status Clinical Classification ORRES for ECOG101 TN/TC
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.ONCRSR:  # Oncology Response Assessment Result
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.VSRESU:  # Units for Vital Signs Results
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.NY:  # No Yes Response
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.UNIT:  # Unit
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.LBSTRESC:  # Laboratory Test Standard Character Result
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.NRIND:  # Reference Range Indicator
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.NY_NY:  # No Yes Response (Subset NY)
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.FRM:  # Dosage Form
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.FREQ:  # Frequency
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.ROUTE:  # Route of Administration Response
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.STENRF:  # Relation to Reference Period
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.MBFTSDTL:  # Microbiology Findings Test Details
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.DIR:  # Directionality
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.NY_Y:  # No Yes Response (Subset Y)
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.AESEV:  # Severity/Intensity Scale for Adverse Events
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.ACN:  # Action Taken with Study Treatment
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.OUT:  # Outcome of Event
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.TRPROPRS:  # Tumor or Lesion Properties Test Result
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.TUIDRS:  # Tumor or Lesion Identification Test Results
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+  CL.DICTNAM:  # Dictionary Name
+    codeListItems:
+      - codedValue: __PLACEHOLDER__
+        decode: __PLACEHOLDER__
+
+methods:
+  # The placeholder methods for a person to write, plus every answered one
+  # type: Computation | Imputation; documents (optional): a list of {leafID, pages}, where
+  # pages are physical page numbers in that PDF and the leafID is defined under resources
+  MT.RS.RSLNKGRP:  # used by IT.RS.RSLNKGRP
+    name: Algorithm to derive RSLNKGRP
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMDOSE:  # used by IT.CM.CMDOSE
+    name: Algorithm to derive CMDOSE
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMDOSTXT:  # used by IT.CM.CMDOSTXT
+    name: Algorithm to derive CMDOSTXT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMSTRF:  # used by IT.CM.CMSTRF
+    name: Algorithm to derive CMSTRF
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMENRF:  # used by IT.CM.CMENRF
+    name: Algorithm to derive CMENRF
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMSTRTPT:  # used by IT.CM.CMSTRTPT
+    name: Algorithm to derive CMSTRTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMSTTPT:  # used by IT.CM.CMSTTPT
+    name: Algorithm to derive CMSTTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMENRTPT:  # used by IT.CM.CMENRTPT
+    name: Algorithm to derive CMENRTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.CM.CMENTPT:  # used by IT.CM.CMENTPT
+    name: Algorithm to derive CMENTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.MH.MHENRF:  # used by IT.MH.MHENRF
+    name: Algorithm to derive MHENRF
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.MH.MHENRTPT:  # used by IT.MH.MHENRTPT
+    name: Algorithm to derive MHENRTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.MH.MHENTPT:  # used by IT.MH.MHENTPT
+    name: Algorithm to derive MHENTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.EC.ECDOSE:  # used by IT.EC.ECDOSE
+    name: Algorithm to derive ECDOSE
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.EC.ECDOSTXT:  # used by IT.EC.ECDOSTXT
+    name: Algorithm to derive ECDOSTXT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.AE.AEENRF:  # used by IT.AE.AEENRF
+    name: Algorithm to derive AEENRF
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.AE.AEENRTPT:  # used by IT.AE.AEENRTPT
+    name: Algorithm to derive AEENRTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.AE.AEENTPT:  # used by IT.AE.AEENTPT
+    name: Algorithm to derive AEENTPT
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.TR.TRREFID:  # used by IT.TR.TRREFID
+    name: Algorithm to derive TRREFID
+    type: Computation
+    description: __PLACEHOLDER__
+  MT.TR.TRLNKID:  # used by IT.TR.TRLNKID
+    name: Algorithm to derive TRLNKID
+    type: Computation
+    description: __PLACEHOLDER__
+
+resources: {}

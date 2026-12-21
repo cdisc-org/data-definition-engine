@@ -147,11 +147,6 @@ items:
       annotation: __PLACEHOLDER__
       mapping: relative_timing   # direct | concatenated | relative_timing | split | not_submitted
       links: __PLACEHOLDER__   # optional DATASET.VARIABLE=OID pairs
-  IT.CRF.MHEVDTYP:
-    crfSdtmTarget:   # answer the mappingReview entry; links recompute from the annotation
-      annotation: __PLACEHOLDER__
-      mapping: direct   # direct | concatenated | relative_timing | split | not_submitted
-      links: __PLACEHOLDER__   # optional DATASET.VARIABLE=OID pairs
   IT.CRF.SYSBP_VSORRES:
     crfSdtmTarget:   # answer the mappingReview entry; links recompute from the annotation
       annotation: __PLACEHOLDER__
@@ -707,11 +702,6 @@ items:
       annotation: __PLACEHOLDER__
       mapping: direct   # direct | concatenated | relative_timing | split | not_submitted
       links: __PLACEHOLDER__   # optional DATASET.VARIABLE=OID pairs
-  IT.CRF.ECFAST:
-    crfSdtmTarget:   # answer the mappingReview entry; links recompute from the annotation
-      annotation: __PLACEHOLDER__
-      mapping: direct   # direct | concatenated | relative_timing | split | not_submitted
-      links: __PLACEHOLDER__   # optional DATASET.VARIABLE=OID pairs
   IT.CRF.ECDOSADJ:
     crfSdtmTarget:   # answer the mappingReview entry; links recompute from the annotation
       annotation: __PLACEHOLDER__
@@ -927,14 +917,9 @@ mappingReview:
     annotation: MHSCAT
     reasons:
       - "hidden item IT.CRF.MHSCAT is not prefilled (origin Collected), so the CRF states no value for it"
-  IT.CRF.MHEVDTYP:
-    annotation: "MHEVDTYP = SYMPTOM ONSET"
-    reasons:
-      - "MH.MHEVDTYP: the Define has no MH.MHEVDTYP"
   IG.CON.MHALZHEIMERS_DENORMALIZED:
-    annotation: "MHEVDTYP = SYMPTOM ONSET"
+    annotation: MHENRF;MHENRTPT;MHENTPT
     reasons:
-      - "MH.MHEVDTYP: the Define has no MH.MHEVDTYP"
       - "hidden item IT.CRF.MHALZHEIMERS_DENORMALIZED.MHONGO is prefilled 'Y' but does not map directly to one SDTM variable, so its SDTM value is not stated"
   IG.CON.CMFREE_NORMALIZED:
     annotation: CMCAT
@@ -1529,10 +1514,6 @@ mappingReview:
     annotation: ECLOT
     reasons:
       - "EC.ECLOT: the Define has no EC.ECLOT"
-  IT.CRF.ECFAST:
-    annotation: ECFAST
-    reasons:
-      - "EC.ECFAST: the Define has no EC.ECFAST"
   IT.CRF.ECDOSADJ:
     annotation: ECDOSADJ
     reasons:
