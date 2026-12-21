@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An ODM v2.0 CRF that is not built from Biomedical Concepts: items sit directly on the Form, on a Section and on a
+  Dataset group, beside one nested Concept. Document order differs from OrderNumber order on purpose, and one
+  ItemRef has no OrderNumber. test_stylesheet_odm20.py renders it with stylesheets/odm_2-0_crf.xsl; the rows must
+  come out as the "Q:" numbers in the questions say.
+-->
+<ODM xmlns="http://www.cdisc.org/ns/odm/v2.0" FileOID="F.ITEMS-ON-SECTIONS" FileType="Snapshot"
+     CreationDateTime="2026-12-08T00:00:00" ODMVersion="2.0">
+    <Study OID="S.ITEMS-ON-SECTIONS" StudyName="ItemsOnSections" ProtocolName="ItemsOnSections">
+        <Description><TranslatedText xml:lang="en" Type="text/plain">Stylesheet test study</TranslatedText></Description>
+        <MetaDataVersion OID="MDV.ITEMS-ON-SECTIONS" Name="Items on sections">
+            <ItemGroupDef OID="IG.FORM" Name="Plain Form" Repeating="No" Type="Form">
+                <ItemRef ItemOID="IT.FORM2" OrderNumber="3" Mandatory="No"/>
+                <ItemGroupRef ItemGroupOID="IG.SECTION" OrderNumber="2" Mandatory="Yes"/>
+                <ItemRef ItemOID="IT.FORM1" OrderNumber="1" Mandatory="Yes"/>
+                <ItemGroupRef ItemGroupOID="IG.DATASET" OrderNumber="4" Mandatory="No"/>
+            </ItemGroupDef>
+            <ItemGroupDef OID="IG.SECTION" Name="Plain Section" Repeating="No" Type="Section">
+                <ItemGroupRef ItemGroupOID="IG.CONCEPT" OrderNumber="3" Mandatory="No"/>
+                <ItemRef ItemOID="IT.SECTION2" OrderNumber="2" Mandatory="No"/>
+                <ItemRef ItemOID="IT.SECTION1" OrderNumber="1" Mandatory="No"/>
+            </ItemGroupDef>
+            <ItemGroupDef OID="IG.CONCEPT" Name="Nested Concept" Repeating="No" Type="Concept">
+                <ItemRef ItemOID="IT.CONCEPT1" OrderNumber="1" Mandatory="No"/>
+            </ItemGroupDef>
+            <ItemGroupDef OID="IG.DATASET" Name="Dataset Group" Repeating="No" Type="Dataset">
+                <ItemRef ItemOID="IT.DATASET2" OrderNumber="1" Mandatory="No"/>
+                <ItemRef ItemOID="IT.DATASET1" Mandatory="No"/>
+            </ItemGroupDef>
+            <ItemDef OID="IT.FORM1" Name="FORM1" DataType="text" Length="20">
+                <Question><TranslatedText xml:lang="en" Type="text/plain">Q1: on the form, first</TranslatedText></Question>
+            </ItemDef>
+            <ItemDef OID="IT.SECTION1" Name="SECTION1" DataType="text" Length="20">
+                <Question><TranslatedText xml:lang="en" Type="text/plain">Q2: on the section, first</TranslatedText></Question>
+            </ItemDef>
+            <ItemDef OID="IT.SECTION2" Name="SECTION2" DataType="integer" Length="3">
+                <Question><TranslatedText xml:lang="en" Type="text/plain">Q3: on the section, second</TranslatedText></Question>
+            </ItemDef>
+            <ItemDef OID="IT.CONCEPT1" Name="CONCEPT1" DataType="date">
+                <Question><TranslatedText xml:lang="en" Type="text/plain">Q4: in the concept</TranslatedText></Question>
+            </ItemDef>
+            <ItemDef OID="IT.FORM2" Name="FORM2" DataType="text" Length="20">
+                <Question><TranslatedText xml:lang="en" Type="text/plain">Q5: on the form, after the section</TranslatedText></Question>
+            </ItemDef>
+            <ItemDef OID="IT.DATASET1" Name="DATASET1" DataType="text" Length="20">
+                <Question><TranslatedText xml:lang="en" Type="text/plain">Q6: in the dataset group, no OrderNumber</TranslatedText></Question>
+            </ItemDef>
+            <ItemDef OID="IT.DATASET2" Name="DATASET2" DataType="text" Length="20">
+                <Question><TranslatedText xml:lang="en" Type="text/plain">Q7: in the dataset group, OrderNumber 1</TranslatedText></Question>
+            </ItemDef>
+        </MetaDataVersion>
+    </Study>
+</ODM>
